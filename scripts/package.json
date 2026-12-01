@@ -10,7 +10,8 @@
     "check-opcodes": "tsx check-opcodes.ts",
     "verify": "tsx verify.ts",
     "sync-addresses": "tsx sync-addresses.ts",
-    "seed-demo": "tsx --env-file=../.env seed-demo.ts"
+    "seed-demo": "tsx --env-file=../.env seed-demo.ts",
+    "api-smoke": "tsx --env-file=../.env api-smoke.ts"
   },
   "dependencies": {
     "@chequebook/shared": "workspace:*",

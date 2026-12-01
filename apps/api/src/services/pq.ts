@@ -55,7 +55,10 @@ export async function submitPq(kind: "PQ_SCHEDULE" | "PQ_CANCEL" | "PQ_ROTATE", 
   const ref = `merchant:${merchantId}`;
   const inflight = await db().relayerTx.findFirst({ where: { ref, status: "PENDING", kind: { startsWith: "PQ_" } } });
   if (inflight && Date.now() - inflight.sentAt.getTime() < 180_000) {
-    throw new AppError("CONFLICT", `a PQ action for this merchant is still pending (${inflight.hash})`, 409);
+    // resolve it on the spot if it has already been mined (the txtrack tick does this in the background)
+    const rc = await pub().getTransactionReceipt({ hash: inflight.hash as Hex }).catch(() => null);
+    if (!rc) throw new AppError("CONFLICT", `a PQ action for this merchant is still pending (${inflight.hash})`, 409);
+    await db().relayerTx.update({ where: { hash: inflight.hash }, data: { status: rc.status === "success" ? "MINED_OK" : "MINED_REVERT", minedBlock: rc.blockNumber } });
   }
   const data = encodeFunctionData({ abi: chequeRegistryAbi, functionName, args: args as any });
   const account = relayerAccount();

@@ -238,7 +238,6 @@ describe("merchant (SIWE) + PQ actions through the relayer", () => {
     expect(rc.gasUsed).toBeGreaterThan(3_000_000n); // real ML-DSA-65 verify
     const m = await pub().readContract({ address: REGISTRY, abi: chequeRegistryAbi, functionName: "merchants", args: [BigInt(merchantId)] }) as readonly any[];
     expect(m[3]).toBe(newPayout); // pendingPayout (raw chain read: checksummed)
-    await db().relayerTx.update({ where: { hash: r.relayerTx.hash }, data: { status: "MINED_OK" } }); // txtrack's job (BE-4)
 
     const cprep = (await a.post("/v1/merchants/me/pq/prepare").send({ action: "CANCEL_PAYOUT_CHANGE" }).expect(201)).body;
     expect(cprep.pqNonce).toBe("2");
