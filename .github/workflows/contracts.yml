@@ -19,3 +19,28 @@ jobs:
         run: git diff --exit-code contracts/test/fixtures/parity.json
       - name: Shared package (typecheck + Solidity/TS parity)
         run: pnpm --filter @chequebook/shared build && pnpm --filter @chequebook/shared test
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: cage, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: postgres }
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U cage" --health-interval 5s --health-retries 10
+    env:
+      TEST_ADMIN_DATABASE_URL: postgresql://cage@127.0.0.1:5433/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @chequebook/jobs generate
+      - name: Typecheck jobs + api
+        run: pnpm --filter @chequebook/jobs exec tsc -p tsconfig.json --noEmit && pnpm --filter @chequebook/api exec tsc -p tsconfig.json --noEmit
+      - name: Relayer nonce-lock tests (local anvil)
+        run: pnpm --filter @chequebook/jobs test
+      - name: API tests (anvil fork of Aevum)
+        run: pnpm --filter @chequebook/api test

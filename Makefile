@@ -1,5 +1,5 @@
 # Chequebook. Run inside WSL with Node 22 (nvm use) and Foundry.
-.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo parity
+.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo parity db-start db-migrate api-dev test-backend api-smoke
 
 install:
 	pnpm install
@@ -52,3 +52,23 @@ parity:
 # Northwind Hosting demo merchant: register (ML-DSA-65) + "Starter" plan. Idempotent.
 seed-demo:
 	pnpm --silent --filter @chequebook/scripts seed-demo
+
+# ── local backend (Postgres 18 in .dev/pg on :5433; no docker needed) ──
+db-start:
+	@[ -d .dev/pg ] || (mkdir -p .dev && /usr/lib/postgresql/18/bin/initdb -D .dev/pg -U cage --auth=trust >/dev/null && printf "port = 5433\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = '$(CURDIR)/.dev'\n" >> .dev/pg/postgresql.conf)
+	/usr/lib/postgresql/18/bin/pg_ctl -D .dev/pg -l .dev/pg.log -w start || true
+	-/usr/lib/postgresql/18/bin/createdb -h 127.0.0.1 -p 5433 -U cage chequebook 2>/dev/null
+
+db-migrate:
+	cd packages/jobs && set -a && . ../../.env && set +a && pnpm migrate:deploy
+
+api-dev:
+	pnpm --filter @chequebook/api dev
+
+# jobs (relayer nonce lock) + api (supertest on an Aevum fork); needs db-start, anvil, network
+test-backend:
+	pnpm --filter @chequebook/jobs test
+	pnpm --filter @chequebook/api test
+
+api-smoke:
+	pnpm --silent --filter @chequebook/scripts api-smoke $(API_BASE)

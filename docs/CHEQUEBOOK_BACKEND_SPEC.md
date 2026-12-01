@@ -477,7 +477,7 @@ JWT_SECRET=
 | Piece | Setup |
 |---|---|
 | **Vercel project** | root `apps/api`; `api/index.ts` exports the cached Nest handler; `vercel.json` rewrites `/v1/(.*)` → `/api`, sets `functions.api/index.ts.maxDuration = 60` and the region nearest the Neon DB. Build: `pnpm --filter @chequebook/api build` + `prisma generate`. All env vars from §10 go in the Vercel project (Production) |
-| **Neon** | one project/branch `main`. `DATABASE_URL` = **pooled** connection string (Prisma via `@prisma/adapter-neon` or `?pgbouncer=true`); `DIRECT_URL` = direct string for migrations. Migrations run from CI or the builder's machine: `prisma migrate deploy` (never on cold start). A Neon **branch** per preview is optional |
+| **Neon** | one project/branch `main`. `DATABASE_URL` = **pooled** connection string (Prisma 7 via `@prisma/adapter-pg`); `DIRECT_URL` = direct string for migrations. Migrations run in the **production build step** (`prisma migrate deploy` with `DIRECT_URL=$DATABASE_URL_UNPOOLED`, set up by the Vercel Neon integration), never on cold start and never in preview builds. A Neon **branch** per preview is optional |
 | **cron-job.org** | four jobs, **every 1 min**: `POST https://<app>.vercel.app/v1/tick/{index,relay,txtrack,webhooks}` with header `Authorization: Bearer <TICK_SECRET>`; timeout 30 s; failure notifications on. (Vercel Hobby's built-in cron is daily-only, so it isn't used) |
 | **Frontend** | separate Vercel project; `FRONTEND_ORIGIN` set to its URL |
 
