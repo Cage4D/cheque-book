@@ -35,3 +35,10 @@ spikes:
 verify:
 	cd contracts && forge build
 	pnpm --silent --filter @chequebook/scripts verify
+
+deploy-aevum:
+	cd contracts && set -a && . ../.env && set +a && forge script script/Deploy.s.sol --rpc-url aevum --legacy --slow --broadcast
+
+sync-addresses:
+	cd contracts && forge build
+	pnpm --silent --filter @chequebook/scripts sync-addresses

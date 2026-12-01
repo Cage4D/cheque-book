@@ -8,7 +8,8 @@
     "erc3009-spike": "tsx --env-file-if-exists=../.env erc3009-spike.ts",
     "pq-vectors": "tsx pq-vectors.ts",
     "check-opcodes": "tsx check-opcodes.ts",
-    "verify": "tsx verify.ts"
+    "verify": "tsx verify.ts",
+    "sync-addresses": "tsx sync-addresses.ts"
   },
   "dependencies": {
     "@chequebook/shared": "workspace:*",
