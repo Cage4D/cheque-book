@@ -1,1 +1,1 @@
-{ "extends": "../../tsconfig.base.json", "compilerOptions": { "outDir": "dist", "allowImportingTsExtensions": true, "noEmit": true }, "include": ["src"] }
+{ "extends": "../../tsconfig.base.json", "compilerOptions": { "outDir": "dist", "allowImportingTsExtensions": true, "noEmit": true, "declaration": false, "lib": ["ES2022", "DOM"] }, "include": ["src"] }

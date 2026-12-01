@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "pq-spike": "tsx --env-file-if-exists=../.env pq-spike.ts",
-    "erc3009-spike": "tsx --env-file-if-exists=../.env erc3009-spike.ts"
+    "erc3009-spike": "tsx --env-file-if-exists=../.env erc3009-spike.ts",
+    "pq-vectors": "tsx pq-vectors.ts"
   },
   "dependencies": {
     "@chequebook/shared": "workspace:*",
