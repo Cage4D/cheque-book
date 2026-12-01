@@ -15,3 +15,7 @@ jobs:
       - name: Forbidden opcodes (Aevum is Shanghai)
         run: pnpm --silent --filter @chequebook/scripts check-opcodes
       - run: cd contracts && forge test
+      - name: Parity fixtures are up to date (forge test regenerates parity.json)
+        run: git diff --exit-code contracts/test/fixtures/parity.json
+      - name: Shared package (typecheck + Solidity/TS parity)
+        run: pnpm --filter @chequebook/shared build && pnpm --filter @chequebook/shared test

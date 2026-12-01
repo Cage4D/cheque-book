@@ -9,13 +9,18 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json --noEmit",
-    "test": "echo \"(parity tests land in BE-2)\""
+    "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run",
+    "test:live": "LIVE=1 vitest run"
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",
     "@noble/post-quantum": "^0.7.1",
     "viem": "^2.58.8",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "vitest": "^5.1.2"
   }
 }

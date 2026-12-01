@@ -1,5 +1,5 @@
 # Chequebook. Run inside WSL with Node 22 (nvm use) and Foundry.
-.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo
+.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo parity
 
 install:
 	pnpm install
@@ -42,3 +42,9 @@ deploy-aevum:
 sync-addresses:
 	cd contracts && forge build
 	pnpm --silent --filter @chequebook/scripts sync-addresses
+
+# Solidity → TS and TS → Solidity parity (regenerates contracts/test/fixtures/parity.json).
+parity:
+	cd contracts && forge test --match-path test/Parity.t.sol
+	pnpm --filter @chequebook/shared build
+	pnpm --filter @chequebook/shared test
