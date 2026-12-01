@@ -4,7 +4,8 @@
  *   0. setup: Northwind admin (SIWE) points its webhook at the Northwind site and gives the site the secret; ping
  *   3. write-cheques: a test payer signs 3 cheques for plan 1 (0.5 tUSD8 / 2 min × 3) and asks to cancel #3
  *   4. cash-1:  cheque 1 cashes on its date
- *   5. bounce-2: payer empties its wallet → cheque 2 bounces (on-chain record) → payer tops up → retry cashes it
+ *   5. bounce-2: the payer holds exactly one cheque's worth → cheque 2 bounces (on-chain record) → payer tops up →
+ *      the next retry cashes it
  *   6. cancel-3: cheque 3 is cancelled gaslessly
  *   +  route: PQ schedule → immediate cancel (route.change_scheduled / route.change_cancelled), then PQ schedule →
  *      auto-activated by the relay tick after the 120 s delay (route.changed)
@@ -80,12 +81,14 @@ async function transferUsd(from: typeof admin, to: Hex, amount: bigint) {
     await transferUsd(acct, treasury.address, bal);
     log(`recycled ${Number(bal) / 1e6} tUSD8 from ${acct.address} to the treasury`);
   }
-  // payer: 1.0 tUSD8 (two cheques) and a little gas for its own transfers
+  // payer holds EXACTLY one cheque's worth: cheque #1 cashes, then the wallet is empty at cheque #2's date, so #2
+  // bounces deterministically (no race against tick timing). It tops up after the bounce and the retry cashes it.
   if ((await pub.getBalance({ address: payer.address })) < parseEther("0.002")) {
     await pub.waitForTransactionReceipt({ hash: await wallet(treasury).sendTransaction({ to: payer.address, value: parseEther("0.005"), type: "legacy" }) });
   }
   const bal = await usd(payer.address);
-  if (bal < 1_000_000n) await transferUsd(treasury, payer.address, 1_000_000n - bal);
+  if (bal > 500_000n) await transferUsd(payer, treasury.address, bal - 500_000n);
+  if (bal < 500_000n) await transferUsd(treasury, payer.address, 500_000n - bal);
   log(`payer ${payer.address}: ${Number(await usd(payer.address)) / 1e6} tUSD8`);
 }
 
@@ -112,9 +115,8 @@ const c1 = await until("cash-1: cheque #1 CASHED", async () => { const c = await
 out.steps.cash1 = { tx: c1.cashTx, url: c1.cashTxUrl };
 
 // ── 5. bounce-2 → retry-2 ──
-const parked = await usd(payer.address);
-out.steps.bounce2 = { emptyTx: await transferUsd(payer, treasury.address, parked) };
-log(`5 bounce-2: payer emptied its wallet (${Number(parked) / 1e6} tUSD8 moved out) before cheque #2's date`);
+log("5 bounce-2: the payer's wallet is now empty (it held exactly one cheque's worth); cheque #2 will bounce on its date");
+out.steps.bounce2 = {};
 const b2 = await until("bounce-2: cheque #2 BOUNCED (recorded on-chain)", async () => { const c = await cheque(1); return c.status === "BOUNCED" && c; });
 out.steps.bounce2.attempts = b2.attempts;
 out.steps.bounce2.nextAttemptAt = b2.nextAttemptAt;
