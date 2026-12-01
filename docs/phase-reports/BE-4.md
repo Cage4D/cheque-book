@@ -98,7 +98,7 @@ Each tick takes about 0.7–1.3 s. Every job reported OK from its first run.
 - **Demo-script network error:** one `ECONNRESET` in my local watcher. It now retries transient network errors.
 
 ## Balances after BE-4
-- Treasury: 0.51 tQDAY, about 1.5 tUSD8 (demo tUSD8 is recycled on each run).
+- Treasury: 0.51 tQDAY, 0.99 tUSD8. Another 1.0 tUSD8 sits at Northwind's payout `0x8c1e…7b93`; the next `make demo-all` recycles it.
 - Relayer: 0.275 tQDAY. One demo run costs it about 0.012 tQDAY, almost all from the 3 PQ verifications.
 - Demo funder: 0.1 tQDAY, 3 tUSD8. Demo admin: 0.045 tQDAY.
 
