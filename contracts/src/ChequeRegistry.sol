@@ -363,7 +363,8 @@ contract ChequeRegistry {
         c.i = i;
         c.amount = p.amount;
         (c.validAfter, c.validBefore) = chequeWindow(planId, startTime, i);
-        if (block.timestamp < c.validAfter) revert NotDue();
+        // FiatToken requires `now > validAfter` (strict); match it so the boundary second is NotDue, not a bounce.
+        if (block.timestamp <= c.validAfter) revert NotDue();
         if (block.timestamp >= c.validBefore) revert Expired();
 
         c.nonce = chequeNonce(planId, from, startTime, i);
