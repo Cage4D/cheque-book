@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch --env-file=../../.env src/main.ts",
     "start": "tsx --env-file=../../.env src/main.ts",
-    "build": "pnpm --filter @chequebook/jobs generate && tsc -p tsconfig.json --noEmit && node build.mjs",
+    "build": "tsc -p tsconfig.json --noEmit && node build.mjs",
     "test": "vitest run"
   },
   "dependencies": {

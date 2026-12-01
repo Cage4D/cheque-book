@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
+  "buildCommand": "cd ../.. && pnpm --filter @chequebook/jobs generate && if [ \"$VERCEL_ENV\" = \"production\" ]; then DIRECT_URL=\"$DATABASE_URL_UNPOOLED\" pnpm --filter @chequebook/jobs migrate:deploy; fi && pnpm --filter @chequebook/api build",
+  "outputDirectory": "public",
+  "functions": { "api/index.mjs": { "maxDuration": 60, "includeFiles": "dist/**" } },
+  "rewrites": [{ "source": "/v1/(.*)", "destination": "/api" }]
+}
