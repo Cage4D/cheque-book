@@ -20,8 +20,6 @@ importers:
 
   apps/api: {}
 
-  apps/worker: {}
-
   packages/shared:
     dependencies:
       '@noble/hashes':

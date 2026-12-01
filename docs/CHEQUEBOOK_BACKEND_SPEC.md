@@ -4,6 +4,8 @@
 >
 > **Builder:** Cage4D (solo) · Dev env: **WSL (Ubuntu)**; keep all project files on the WSL filesystem · Target: QDay Aevum testnet (chain 44005)
 >
+> **Deploy target (rev. 2026-12-01, after BE-1):** serverless on **Vercel (free/Hobby)**. The API runs as Vercel functions, the database is **Neon Postgres**, and the "worker" is a set of **idempotent tick endpoints** that **cron-job.org** calls every minute. There is **no in-memory state**: relayer nonces are serialised with a **Postgres advisory lock**. `docker-compose` is for local dev only. This revision changes §1, §3, §6–§11 and the BE-3/BE-4/BE-5 rows of §13.
+>
 > **Build in phases (§13).** Complete one phase at a time. At the end of each phase, **stop**, post a Phase Report, and wait for the builder to reply **"proceed"**. Never start a later phase early. If anything in this spec turns out to be wrong on the real chain (ABI, encoding, token behaviour), **stop and report** rather than improvising.
 
 ---
@@ -12,12 +14,12 @@
 
 1. **`ChequeRegistry` contract** on Aevum: PQ-sealed merchant payout routes (ML-DSA-65 verified on-chain), plans, cheque cashing via tUSD8 `receiveWithAuthorization` with pass-through to the sealed payout, on-chain bounce records, gasless cancel. It **never ends a transaction holding tUSD8**.
 2. **`@chequebook/shared` package:** EIP-712 typed data, nonce derivation, PQ digest builder, ML-DSA-65 helpers, ABIs, addresses, Zod schemas. The frontend and backend use the *same* code.
-3. **REST API (NestJS):** plan links, cheque book submission and validation, cancel, receipts, merchant auth (SIWE), PQ action preparation and submission, webhooks config, CSV, drill, health.
-4. **Worker (NestJS app, same repo):**
+3. **REST API (NestJS on Vercel functions):** plan links, cheque book submission and validation, cancel, receipts, merchant auth (SIWE), PQ action preparation and submission, webhooks config, CSV, drill, health.
+4. **Worker as tick endpoints (same Vercel deployment, `packages/jobs`):** each tick is a stateless, idempotent HTTP call that cron-job.org makes every minute (§8).
    - indexer: HTTPS polling, ≤1,000-block chunks
-   - relayer: cash due cheques, retry bounces, activate payout changes, submit PQ actions
+   - relayer: cash due cheques, retry bounces, activate payout changes, track and replace txs
    - webhook dispatcher: HMAC signing, retries
-   - DNS attestor
+   - DNS attestor: runs inside the `/merchants/me/domain/verify` request
 5. **Demo merchant receiver** ("Northwind Hosting"): verifies webhooks and exposes status for the split-screen demo.
 6. **Scripts and proof:** deploy, verify script (explorer verification is broken), and a script per demo event that prints tx hashes for the README.
 
@@ -53,17 +55,20 @@ chequebook/
 │  ├─ test/ (unit, fuzz, invariant, fork)
 │  ├─ script/ (Deploy.s.sol, Demo*.s.sol)
 │  └─ foundry.toml
-├─ packages/shared/           TypeScript: typed data, digests, ABIs, addresses, zod
-├─ apps/api/                  NestJS REST API
-├─ apps/worker/               NestJS standalone app (@nestjs/schedule)
-├─ prisma/schema.prisma       shared by api + worker
-├─ scripts/                   ts scripts: pq-spike, demo flows, verify
-├─ docker-compose.yml         postgres + api + worker
+├─ packages/shared/           TypeScript: typed data, digests, ABIs, addresses, zod (also used by the frontend)
+├─ packages/jobs/             tick jobs (indexer, relayer, tx tracker, webhooks, expiry), relayer nonce lock,
+│                             chain + Prisma clients; no timers, no module-level mutable state
+├─ apps/api/                  NestJS REST API + tick controller; Vercel entry `api/index.ts`, `vercel.json`
+├─ prisma/schema.prisma       shared by api + jobs
+├─ scripts/                   ts scripts: pq-spike, pq-vectors, demo flows, verify, check-opcodes
+├─ docker-compose.yml         LOCAL DEV ONLY: postgres:16 + api + a `ticker` that curls the tick endpoints every 60 s
 ├─ Makefile                   build, test, deploy-aevum, verify, demo-*
 ├─ NOTICE · LICENSE (MIT) · README.md · docs/
 ```
 
-**Tooling:** Node 22, pnpm, Foundry, Prisma, Zod, viem, `@noble/post-quantum` (`ml_dsa65`), Postgres 16 (local, or the compose service).
+`apps/worker` (an empty BE-0 placeholder) is removed; its jobs live in `packages/jobs` and are exposed by the API's tick routes (§7.7).
+
+**Tooling:** Node 22, pnpm, Foundry, Prisma (+ `@prisma/adapter-neon` on Vercel), Zod, viem, `@noble/post-quantum` (`ml_dsa65`). Postgres: **Neon** in production; Postgres 16 via compose locally.
 
 ---
 
@@ -145,7 +150,7 @@ Each successful PQ action increments `pqNonce`; `deadline` must be ≥ `block.ti
 
 **Design notes:**
 - `tryCash` never reverts on a balance shortfall; it records a bounce. It reverts for timing or plan errors (`NotDue`, `Expired`, `PlanInactive`, `BadIndex`) so those never look like bounces.
-- An "invalid signature" coming back from the token is also caught as a bounce. To prevent that, **the API validates every cheque signature before storing it** (§7.3), and the worker simulates (`eth_call`) before sending.
+- An invalid signature or an already-used nonce **reverts** (`BadChequeSignature` / `ChequeUsed`, the on-chain pre-check added in BE-1) instead of bouncing. **The API still validates every cheque signature before storing it** (§7.3), and the relay tick simulates (`eth_call`) before sending.
 - Reentrancy: tUSD8 is a plain FiatToken with no hooks; still use checks-effects-interactions and `nonReentrant` (non-transient implementation; Shanghai).
 
 **Errors:** `NotAdmin, BadPQKey, BadPQSignature, PQDeadlinePassed, NoPendingChange, RouteDelayActive, PlanInactive, BadIndex, NotDue, Expired, ZeroAddress, VerifierLocked`.
@@ -256,7 +261,24 @@ model RelayerTx {
 }
 model Cursor { key String @id; block BigInt }
 model AuthNonce { nonce String @id; createdAt DateTime @default(now()) }
+
+// Serverless additions (no in-memory state anywhere)
+model RelayerState {                    // one row per relayer address; updated only under the advisory lock (§8.2)
+  address   String @id
+  nextNonce Int
+  updatedAt DateTime @updatedAt
+}
+model JobRun {                          // last run of each tick, for /health and overlap diagnostics
+  job String @id                        // index | relay | txtrack | webhooks | expiry
+  lastStartedAt DateTime; lastFinishedAt DateTime?; lastOk Boolean; lastError String?; processed Int @default(0)
+}
+model RateLimit {                       // fixed-window counters (replaces an in-memory limiter)
+  key String @id                        // `${route}:${ip}:${windowStart}`
+  count Int; expiresAt DateTime
+}
 ```
+
+`Cheque.status` gains no new values. `CASHING` now means "a relayer tx is in flight" (set in the same DB transaction that records the `RelayerTx`), and the tx tracker moves it on.
 
 ---
 
@@ -266,7 +288,8 @@ model AuthNonce { nonce String @id; createdAt DateTime @default(now()) }
 - Addresses lowercase on output.
 - Amounts as **strings** in base units, plus a `display` field (e.g. `"0.50"`).
 - Errors: `{ error: { code, message } }` with stable codes (`INVALID_SIGNATURE`, `PLAN_INACTIVE`, …).
-- CORS restricted to the frontend origin; rate limit 60 req/min/IP (drill: 1 per 30 s/IP).
+- CORS restricted to the frontend origin; rate limit 60 req/min/IP (drill: 1 per 30 s/IP). The limiter is **stored in Postgres** (`RateLimit`, a single upsert per request), not in memory. IP comes from `x-forwarded-for` (set by Vercel). Expired rows are deleted by the `expiry` tick.
+- Runtime: one Vercel function (`api/index.ts`) wraps the Nest app. The app instance may be cached across warm invocations, but **nothing correctness-relevant may live in it** (no queues, timers, locks, counters or nonce caches).
 
 ### 7.2 Public
 | Method & path | Purpose |
@@ -300,7 +323,7 @@ model AuthNonce { nonce String @id; createdAt DateTime @default(now()) }
 | `POST /merchants/prepare-register` | body `{ pqPublicKey, payout, name }` → `{ digest, deadline, pqKeyHash }`. The browser signs `digest` with ML-DSA-65; **the admin wallet sends `registerMerchant` itself** (msg.sender must be the admin). API indexes the result. |
 | `POST /merchants/me/name` | store display name (off-chain) |
 | `POST /merchants/me/pq/prepare` | body `{ action: "SCHEDULE_PAYOUT"\|"CANCEL_PAYOUT_CHANGE"\|"ROTATE_KEY", params }` → `{ digest, pqNonce, deadline }` |
-| `POST /merchants/me/payout-change` | body `{ newPayout, deadline, pqSig }` → relayer submits `schedulePayoutChange` (server checks the sig off-chain first with noble) → `{ relayerTx }` |
+| `POST /merchants/me/payout-change` | body `{ newPayout, deadline, pqSig }` → server checks the sig off-chain first with noble, then **sends `schedulePayoutChange` within the request** (nonce lock, §8.2); returns `{ relayerTx }` without waiting for the receipt. The same applies to the two routes below |
 | `POST /merchants/me/payout-change/cancel` | body `{ deadline, pqSig }` → relayer submits |
 | `POST /merchants/me/pq/rotate` | body `{ newPqPublicKey, deadline, sigOld, sigNew }` → relayer submits |
 | `GET /merchants/me/plans`, `GET /merchants/me/chequebooks` | lists (plans are created by the admin wallet directly; API indexes them) |
@@ -318,27 +341,61 @@ model AuthNonce { nonce String @id; createdAt DateTime @default(now()) }
 | `POST /demo/faucet` | sends ≤ 0.6 tUSD8 + 0.01 tQDAY once per address from the demo funder (judge convenience) |
 | `POST /demo-merchant/webhook` | Northwind receiver: verifies HMAC + timestamp (±5 min), stores, updates "plan active until" |
 | `GET /demo-merchant/status` | `{ activeUntil, lastEvents[], routeNotice }` (split-screen panel) |
+| `POST /demo/nudge` | runs one `relay` + `index` pass immediately (the same idempotent code as the ticks), so the judge path doesn't wait up to 60 s for the next cron call. Rate limit 1 per 10 s globally. Safe to call at any time |
+
+### 7.7 Tick routes (called by cron-job.org; not public)
+| Method & path | Runs (§8.1) |
+|---|---|
+| `POST /tick/index` | indexer |
+| `POST /tick/relay` | cash, cancel, route activation, expiry sweep |
+| `POST /tick/txtrack` | tx tracker (receipts, replacement) |
+| `POST /tick/webhooks` | webhook deliveries |
+| `POST /tick/all` | all of the above in order (used by the local `ticker` and as a fallback) |
+
+- Auth: `Authorization: Bearer ${TICK_SECRET}` (constant-time compare). Anything else → 401.
+- Response: `{ job, ok, processed, ms, skipped?: "locked" }`. A tick returns **200 even when it processed nothing**, so cron-job.org only alerts on real failures (non-2xx or timeout).
+- Every tick is **idempotent and safe to run concurrently** with itself and with any other tick (§8.2). Overlaps are expected: cron retries, a slow previous run, `/demo/nudge`.
 
 ---
 
-## 8. Worker (NestJS standalone, single instance)
+## 8. Worker = stateless tick endpoints (Vercel + cron-job.org)
 
-All loops are idempotent and safe to restart. Use `SELECT … FOR UPDATE SKIP LOCKED` via Prisma `$queryRaw` to claim work.
+There is no long-running process. Each job is a function in `packages/jobs` that does **one bounded pass** and returns. It is triggered by the tick routes (§7.7), which cron-job.org calls every 60 s (locally, by the compose `ticker`). All state lives in Postgres. Every pass must be **idempotent, restart-safe and concurrency-safe**: a function can be killed at any instruction (timeout, cold-start eviction), and two copies of the same tick can run at once.
 
-| Job | Every | What it does |
-|---|---|---|
-| **Indexer** | 10 s | `from = cursor+1`, `to = min(head − CONFIRMATIONS(2), from+899)`; `getLogs` for the registry address (all events) and the tUSD8 `AuthorizationUsed` / `AuthorizationCanceled` filtered to our nonces; decode → upsert `ChainEvent` → update `Cheque`, `Merchant` and `Plan` mirrors → enqueue webhooks → advance the cursor in the same DB transaction |
-| **Relayer: cash** | 15 s | cheques with status ∈ {UPCOMING, BOUNCED}, `validAfter ≤ now < validBefore`, `nextAttemptAt ≤ now` → `simulateContract(tryCash)` → send (legacy, fixed gas from the simulation × 1.2) → status CASHING, record `RelayerTx`. On `ChequeBounced`: backoff 1, 5, 15 min, then hourly (demo: 30 s, 60 s) until `validBefore`, then EXPIRED |
-| **Relayer: cancel** | 15 s | `CANCEL_REQUESTED` → `cancel()` → wait for the event |
-| **Relayer: route** | 30 s | merchants with `pendingAt ≤ now` → `activatePayout(id)` |
-| **Relayer: PQ submit** | on enqueue | send `schedulePayoutChange` / `cancelPayoutChange` / `rotatePQKey` from API requests |
-| **Tx tracker** | 10 s | receipts for `PENDING` RelayerTx; if no receipt after 120 s, resend the same nonce with gasPrice × 1.25 (`REPLACED`) |
-| **Webhooks** | 5 s | §9 |
-| **Expiry sweeper** | 60 s | `UPCOMING`/`BOUNCED` with `validBefore < now` → `EXPIRED` (+ webhook `cheque.expired`) |
+**Time budget:** each pass stops picking up new work after **20 s** and returns. This keeps it inside cron-job.org's request timeout (~30 s) and the Vercel function `maxDuration` (set to 60 s in `vercel.json`). Work left over is picked up next minute. **No pass ever waits for a receipt**: it sends and returns, and `txtrack` resolves the result.
 
-**Relayer nonce management:** one in-process mutex; read `getTransactionCount(pending)` on start, then increment locally; persist every send to `RelayerTx` before broadcasting.
+### 8.1 Jobs
+| Job (tick) | What one pass does |
+|---|---|
+| **index** (`/tick/index`) | `pg_try_advisory_xact_lock(INDEXER)`. If it's held, return `skipped: "locked"`. Then loop up to **5 chunks** within the budget: `from = cursor+1`, `to = min(head − CONFIRMATIONS(2), from+899)`; `getLogs` for the registry (all events) and tUSD8 `AuthorizationUsed` / `AuthorizationCanceled` filtered to our nonces; decode → upsert `ChainEvent` (id `txHash:logIndex`, so replays are no-ops) → update the `Cheque` / `Merchant` / `Plan` mirrors → insert `WebhookDelivery` rows → advance the cursor, **all in one DB transaction per chunk** |
+| **relay: cash** (`/tick/relay`) | claim ≤ **10** cheques with status ∈ {UPCOMING, BOUNCED}, `validAfter < now < validBefore`, `nextAttemptAt ≤ now` (`FOR UPDATE SKIP LOCKED`), set `nextAttemptAt = now + 90 s` (a lease, so an overlapping pass skips them) and commit. For each: `simulateContract(tryCash)`. If the simulation reverts (`NotDue`, `ChequeUsed`, …), map it to a status and skip. Otherwise send (§8.2; legacy, gas = simulated × 1.2) and set `CASHING`. Bounce backoff after `ChequeBounced`: 1, 5, 15 min, then hourly (**demo: next tick, i.e. ~60 s**) until `validBefore`, then EXPIRED |
+| **relay: cancel** | `CANCEL_REQUESTED` → same claim/lease pattern → `cancel()` → wait for the event via the indexer |
+| **relay: route** | merchants with `pendingAt ≤ now` and no in-flight `activatePayout` `RelayerTx` → `activatePayout(id)` |
+| **relay: expiry** | `UPCOMING`/`BOUNCED` with `validBefore ≤ now` → `EXPIRED` (+ webhook `cheque.expired`). Also deletes expired `RateLimit` and `AuthNonce` rows |
+| **PQ submit** | not a tick: the API request sends `schedulePayoutChange` / `cancelPayoutChange` / `rotatePQKey` itself (§7.5) under the same nonce lock |
+| **txtrack** (`/tick/txtrack`) | for `PENDING` `RelayerTx`: read the receipt. Mined → `MINED_OK` / `MINED_REVERT` (the indexer drives cheque status; a revert puts the cheque back to UPCOMING/BOUNCED with backoff). No receipt after 120 s → re-send the **same nonce** with gasPrice × 1.25 under the nonce lock, and mark the old row `REPLACED` |
+| **webhooks** (`/tick/webhooks`) | claim due `WebhookDelivery` rows (`SKIP LOCKED`, lease 60 s), POST each with a **8 s** timeout, at most **6 concurrently**, within the budget (§9) |
 
-**Low-gas alarm:** if relayer tQDAY < 0.05, `/health` reports `degraded` and logs a warning.
+The 1-minute granularity means:
+- A cheque cashes within about 60–90 s of its date, rather than within 15 s.
+- The demo plan uses **`cashWindow ≥ 300 s`**, so a bounce gets at least one retry before expiry.
+- `/demo/nudge` (§7.6) gives the judge path instant feedback.
+
+### 8.2 Relayer nonce: Postgres advisory lock (no in-process mutex)
+Every send (relay ticks, PQ submits, replacements, drill, demo faucet) goes through one function, `sendRelayerTx(kind, ref, request)`:
+1. Open a DB transaction, then `SELECT pg_advisory_xact_lock(hashtext('relayer:' || address))`. This serialises every sender across all concurrent function instances.
+2. `nonce = max(RelayerState.nextNonce, getTransactionCount(address, "pending"))`. Reading the chain's pending count lets it self-heal after a crash between broadcast and commit.
+3. Sign locally (viem account; legacy; explicit `nonce`, `gas`, `gasPrice`).
+4. Insert `RelayerTx(hash, nonce, kind, ref, PENDING)`. Set `RelayerState.nextNonce = nonce + 1`. Apply the caller's status change, e.g. `Cheque → CASHING`.
+5. `eth_sendRawTransaction`. If it fails, throw, so the whole DB transaction rolls back and the nonce is not consumed. If it succeeds, commit; the lock is released at commit.
+
+Notes:
+- The transaction is held open only for the sign and broadcast, about 1 s. Set the Prisma interactive-transaction timeout to 15 s.
+- `pg_advisory_xact_lock` is transaction-scoped, so it works through Neon's **pooled** (PgBouncer transaction-mode) endpoint. Never use session-level advisory locks.
+- If a broadcast succeeds but the commit fails, the tx is on-chain with no `RelayerTx` row. Step 2 then skips its nonce, and the indexer still records the effect, because it is driven by events.
+
+### 8.3 Low-gas alarm and health
+If the relayer has less than 0.05 tQDAY, `/health` reports `degraded`. `/health` also reports `JobRun.lastFinishedAt` per tick, and is `degraded` if any tick is older than 3 min. cron-job.org's failure notifications point at the tick routes. Logs are Vercel function logs: no secrets, while amounts and addresses are fine.
 
 ---
 
@@ -361,7 +418,8 @@ All loops are idempotent and safe to restart. Use `SELECT … FOR UPDATE SKIP LO
 ```
 
 - **Headers:** `X-Chequebook-Id`, `X-Chequebook-Timestamp` (unix seconds), `X-Chequebook-Signature: v1=hex(HMAC_SHA256(secret, timestamp + "." + rawBody))`.
-- **Delivery:** POST, 10 s timeout; success = 2xx. Retries at 30 s, 2 m, 10 m, 30 m, 2 h, 6 h (6 attempts), then give up and log.
+- **Delivery:** POST, **8 s** timeout (so a pass stays within its tick budget); success = 2xx. Retries at 30 s, 2 m, 10 m, 30 m, 2 h, 6 h (6 attempts), then give up and log. Each retry runs on the first `webhooks` tick at or after its `nextAttemptAt`, so the effective resolution is ~1 min. A delivery is claimed with a 60 s lease, so it is at-least-once; consumers dedupe on `id`.
+- **SSRF guard:** resolve the host and reject private, loopback and link-local ranges **before** each POST (not only when the URL is saved), so a DNS rebind can't get past the check.
 - **Idempotency:** consumers dedupe on `id`.
 - **Docs:** `docs/WEBHOOKS.md` includes a 15-line Node verification snippet (the demo receiver uses it).
 
@@ -375,6 +433,9 @@ All loops are idempotent and safe to restart. Use `SELECT … FOR UPDATE SKIP LO
   - `DEMO_ADMIN_PRIVATE_KEY` and `DEMO_FUNDER_PRIVATE_KEY` (testnet, demo only)
   - `WEBHOOK_SECRET_KEY` (encrypts merchant webhook secrets)
   - `JWT_SECRET`
+  - `TICK_SECRET` (bearer token for the tick routes; stored in Vercel env and in the cron-job.org job headers only)
+  - In production these live in **Vercel project env vars** (Production scope), never in `vercel.json` or the repo.
+- **Tick routes** are the only unauthenticated-looking surface that spends gas. They require `TICK_SECRET`, and every action they take is one the protocol already allows anyone to do (cash a due cheque, activate a matured route). So a leaked `TICK_SECRET` can cost gas, but can't move money anywhere new.
 - **The server never handles PQ private keys or customer ECDSA keys.** It verifies signatures (ECDSA via viem, ML-DSA via noble) *before* spending gas.
 - **What compromised server keys can and can't do:**
   - A compromised relayer can't steal: cheques only pay the sealed payout, and payout changes need ML-DSA.
@@ -385,7 +446,10 @@ All loops are idempotent and safe to restart. Use `SELECT … FOR UPDATE SKIP LO
 
 ### Config (`.env.example`)
 ```
-DATABASE_URL=postgresql://cage:***@localhost:5432/chequebook
+DATABASE_URL=postgresql://cage:***@localhost:5432/chequebook   # Neon: the POOLED url (…-pooler…), ?sslmode=require
+DIRECT_URL=postgresql://cage:***@localhost:5432/chequebook     # Neon: the direct (non-pooled) url, for prisma migrate only
+TICK_SECRET=
+TICK_BUDGET_MS=20000
 RPC_URL=https://rpc-test.qday.info
 CHAIN_ID=44005
 TUSD8_ADDRESS=0x456569838f1d43009A91ebA4263147Afd7233483
@@ -408,9 +472,34 @@ JWT_SECRET=
 
 ## 11. Deployment
 
-- `docker-compose.yml`: `postgres:16`, `api` (port 4000), `worker`; healthchecks; `prisma migrate deploy` on start.
-- **Hosting:** the worker needs an **always-on** host (no serverless; in-memory locks and polling). Run api + worker + Postgres on one small always-on service (Railway / Fly / Render paid tier), or the builder's machine plus a tunnel for the demo window only. Document whichever is used.
-- **Deploy order:** `make deploy-aevum` (adapter → registry with `routeDelay=120`) → `scripts/sync-addresses.ts` → `lockVerifier()` → seed the demo merchant (register with a PQ key, plan "Starter · 0.5 tUSD8 every 2 min × 3").
+**Production: Vercel (Hobby/free) + Neon (free) + cron-job.org (free).**
+
+| Piece | Setup |
+|---|---|
+| **Vercel project** | root `apps/api`; `api/index.ts` exports the cached Nest handler; `vercel.json` rewrites `/v1/(.*)` → `/api`, sets `functions.api/index.ts.maxDuration = 60` and the region nearest the Neon DB. Build: `pnpm --filter @chequebook/api build` + `prisma generate`. All env vars from §10 go in the Vercel project (Production) |
+| **Neon** | one project/branch `main`. `DATABASE_URL` = **pooled** connection string (Prisma via `@prisma/adapter-neon` or `?pgbouncer=true`); `DIRECT_URL` = direct string for migrations. Migrations run from CI or the builder's machine: `prisma migrate deploy` (never on cold start). A Neon **branch** per preview is optional |
+| **cron-job.org** | four jobs, **every 1 min**: `POST https://<app>.vercel.app/v1/tick/{index,relay,txtrack,webhooks}` with header `Authorization: Bearer <TICK_SECRET>`; timeout 30 s; failure notifications on. (Vercel Hobby's built-in cron is daily-only, so it isn't used) |
+| **Frontend** | separate Vercel project; `FRONTEND_ORIGIN` set to its URL |
+
+- **Free-tier limits to respect:**
+  - Neon free compute **auto-suspends when idle**, and the first query after that pays a cold start of about 0.5–1 s. The per-minute ticks keep it mostly warm. This may eat into Neon's monthly free compute hours, so check usage after the first day and drop `txtrack` or `webhooks` to every 2 min if needed.
+  - Vercel Hobby is for non-commercial use (fine for a hackathon demo). Function invocations and duration from ~6 ticks/min are well within its free quota.
+- **No always-on host is needed.** Nothing relies on in-memory state (§7.1, §8), so any number of function instances can run at once.
+- **Local dev (`docker-compose.yml`, dev only):**
+  - `postgres:16`
+  - `api` (Nest on port 4000 via `pnpm dev`, `prisma migrate deploy` on start)
+  - `ticker`: a curl loop that `POST`s `/v1/tick/all` every 60 s with `TICK_SECRET`, mimicking cron-job.org
+
+  `docker compose up` from a clean clone gives a working stack against Aevum.
+- **Deploy order:**
+  1. `make deploy-aevum` (adapter → registry with `routeDelay=120`)
+  2. `scripts/sync-addresses.ts`
+  3. `lockVerifier()`
+  4. Create the Neon DB and run `prisma migrate deploy`
+  5. `vercel deploy --prod` (env set)
+  6. Create the cron-job.org jobs, then check `/v1/health` shows every tick ran within 3 min
+  7. Seed the demo merchant: register with a PQ key, plan "Starter · 0.5 tUSD8 every 2 min × 3", **cashWindow 300 s**
+- **Funding:** the relayer, attestor, demo admin and demo funder keys are funded by transfers from the BE-0 treasury key (one faucet claim). `/health` warns below 0.05 tQDAY.
 
 ---
 
@@ -438,9 +527,9 @@ JWT_SECRET=
 | **BE-0 Spike (go/no-go)** | Nov 30–Dec 1 | Workspace scaffold. `scripts/pq-spike.ts`: generate an ML-DSA-65 key with noble, sign a 32-byte digest, call the deployed verifier via `eth_call` **and** in a tx on Aevum; find the exact ABI and encoding (raw vs. pre-hashed, context, pk format) from eth-act/ml-dsa-fv / Signatory. `scripts/erc3009-spike.ts`: sign `ReceiveWithAuthorization` to a tiny test receiver contract, cash it on Aevum; test `cancelAuthorization` + `authorizationState` | Both work on 44005, with tx hashes + gas in the report. **If either fails: stop.** Report the fallback options (deploy own verifier copy; or `transferWithAuthorization` with the seal enforced off-chain, a weaker claim) |
 | **BE-1 Contracts** | Dec 2–3 | §4 contracts + adapter (P0 encoding), unit/fuzz/invariant/fork tests, gas report, forbidden-opcode check | `forge test` green, ≥90% coverage, invariant passes |
 | **BE-2 Deploy + shared** | Dec 4 | Deploy to Aevum (demo routeDelay 120 s), `lockVerifier`, `make verify`; `@chequebook/shared` with parity tests against Foundry vectors | Addresses in shared; parity tests green; register + plan tx links |
-| **BE-3 DB + API** | Dec 5 | Prisma schema/migrations; §7 endpoints (public, auth, merchant, demo); OpenAPI; API tests (supertest) incl. bad-signature rejection | `/v1/docs` up; a cheque book stores and validates; bad sigs rejected |
-| **BE-4 Worker + webhooks** | Dec 6 | §8 jobs + §9 webhooks + demo receiver; restart-safety test (kill mid-run, no duplicate sends) | `make demo-all` steps 3–6 run hands-off; receiver shows verified webhooks for cashed / bounced / cancelled / route events |
-| **BE-5 Drill, DNS, CSV, hardening, Docker, docs** | Dec 7 | Drill endpoint; DNS attestor; CSV; SSRF guard; compose; `docs/PROOF.md`, `ARCHITECTURE.md`, `WORKFLOWS.md`, `SECURITY.md`, `WEBHOOKS.md`, `NOTICE` | `docker compose up` works from a clean clone; PROOF.md has every tx; backend handed to the frontend session |
+| **BE-3 DB + API on Vercel** | Dec 5 | Prisma schema/migrations (§6 incl. `RelayerState`, `JobRun`, `RateLimit`) on **Neon**; §7 endpoints (public, auth, merchant, demo); OpenAPI; Postgres-backed rate limiter; Vercel entry (`api/index.ts`, `vercel.json`) with a cached Nest app holding no state; `sendRelayerTx` with the advisory lock (§8.2), used by the PQ submit routes; API tests (supertest against local Postgres) incl. bad-signature rejection | **Deployed to Vercel** with Neon: `https://<app>.vercel.app/v1/docs` up; a cheque book stores and validates on the deployed URL; bad sigs rejected; a PQ payout change submitted via the API is mined (tx link) |
+| **BE-4 Ticks + webhooks** | Dec 6 | `packages/jobs` (§8.1: index, relay, txtrack, webhooks, expiry) behind `/v1/tick/*` with `TICK_SECRET`, 20 s budget, leases + `SKIP LOCKED`; §9 webhooks; demo receiver; `/demo/nudge`; cron-job.org jobs live. **Concurrency tests:** (a) 2–4 copies of each tick fired in parallel → no duplicate sends, no nonce gaps or reuse; (b) a pass killed mid-way (after broadcast, before commit; and before broadcast) → the next pass self-heals with no duplicate cash; (c) 100 parallel `sendRelayerTx` on a local chain → nonces strictly consecutive | `make demo-all` steps 3–6 run hands-off **on the deployed Vercel + cron-job.org stack**; receiver shows verified webhooks for cashed / bounced / cancelled / route events; `/v1/health` shows all ticks fresh |
+| **BE-5 Drill, DNS, CSV, hardening, local compose, docs** | Dec 7 | Drill endpoint; DNS attestor (inside the verify request); CSV; SSRF guard (resolve before every POST); local-dev `docker-compose.yml` (postgres + api + ticker); `docs/PROOF.md`, `ARCHITECTURE.md` (Vercel/Neon/cron diagram, free-tier limits), `WORKFLOWS.md`, `SECURITY.md` (incl. `TICK_SECRET` and leaked-secret impact), `WEBHOOKS.md`, `DEPLOY.md` (exact Vercel / Neon / cron-job.org steps), `NOTICE` | `docker compose up` works from a clean clone (local); production URL serves the full judge path; PROOF.md has every tx; backend handed to the frontend session |
 
 The frontend (separate session) runs Dec 6–8 against the BE-3 API, with polish Dec 8–9 and **submission Dec 10**.
 
