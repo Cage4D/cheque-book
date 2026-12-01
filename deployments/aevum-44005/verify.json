@@ -1,0 +1,46 @@
+{
+  "chainId": 44005,
+  "compiler": "Version: 0.8.28+commit.7893614a.Linux.g++",
+  "settings": {
+    "evmVersion": "shanghai",
+    "optimizer": true,
+    "runs": 200
+  },
+  "sourceCommit": "f97d42ab1934b89e6c94f281892409abdf241d96",
+  "verifiedAt": "2026-12-01T09:38:09.777Z",
+  "contracts": [
+    {
+      "name": "MLDSA65VerifierAdapter",
+      "address": "0xc16ad6ec8ec9705f552035c5d2f73f212edc3259",
+      "source": "src/pq/MLDSA65VerifierAdapter.sol",
+      "creationTx": "0x62b997f49f1fd289be10b1c27fc0036224612e06a3deadbb8426546ed97be19e",
+      "block": 4589913,
+      "creationMatch": true,
+      "runtimeMatch": true,
+      "constructorArgs": "0x0000000000000000000000003066c6fff86d50fcec743a6cd9f363e710919919",
+      "immutables": [
+        "0x0000000000000000000000003066c6fff86d50fcec743a6cd9f363e710919919"
+      ],
+      "runtimeKeccak": "0x195393e716ad662c2de4da28bc2b2ead6294be94c5f9cd840832cca42eb48062",
+      "runtimeSize": 858,
+      "standardInputSha256": "195282774d2d6d4f27cd96a92c9e62740120d78bb7551d4736296888e96265ca"
+    },
+    {
+      "name": "ChequeRegistry",
+      "address": "0x2eaa68a154b7c8535012b678fd863921b0c84aff",
+      "source": "src/ChequeRegistry.sol",
+      "creationTx": "0xd7772446b22a44ffb96174c56679dc998ca178e18a032afcd63d2e8bc0554918",
+      "block": 4589915,
+      "creationMatch": true,
+      "runtimeMatch": true,
+      "constructorArgs": "0x000000000000000000000000456569838f1d43009a91eba4263147afd7233483000000000000000000000000c16ad6ec8ec9705f552035c5d2f73f212edc3259000000000000000000000000000000000000000000000000000000000000007800000000000000000000000067b16e8679315fff52fba74108bbc5f66c1e97aa",
+      "immutables": [
+        "0x000000000000000000000000456569838f1d43009a91eba4263147afd7233483",
+        "0x0000000000000000000000000000000000000000000000000000000000000078"
+      ],
+      "runtimeKeccak": "0x3b664327ad85019b655637d28fcadbfc8f131fc3de0ead9c075b76472fa5dd8b",
+      "runtimeSize": 10437,
+      "standardInputSha256": "53df833e897c060a50737b07ccc2c287daf077f508f8defd659cb1da1d265a35"
+    }
+  ]
+}

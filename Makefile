@@ -1,5 +1,5 @@
 # Chequebook. Run inside WSL with Node 22 (nvm use) and Foundry.
-.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes
+.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo
 
 install:
 	pnpm install
@@ -30,3 +30,8 @@ vectors:
 
 spikes:
 	pnpm spike:pq && pnpm spike:erc3009
+
+# Reproducible verification of the Aevum deployment (explorer verification is broken).
+verify:
+	cd contracts && forge build
+	pnpm --silent --filter @chequebook/scripts verify
