@@ -72,3 +72,7 @@ test-backend:
 
 api-smoke:
 	pnpm --silent --filter @chequebook/scripts api-smoke $(API_BASE)
+
+# cron-job.org tick jobs (needs CRONJOB_API_KEY in .env): make cron-setup | cron-status | cron-pause | cron-resume
+cron-%:
+	pnpm --silent --filter @chequebook/scripts cron-jobs $*

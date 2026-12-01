@@ -11,7 +11,8 @@
     "verify": "tsx verify.ts",
     "sync-addresses": "tsx sync-addresses.ts",
     "seed-demo": "tsx --env-file=../.env seed-demo.ts",
-    "api-smoke": "tsx --env-file=../.env api-smoke.ts"
+    "api-smoke": "tsx --env-file=../.env api-smoke.ts",
+    "cron-jobs": "tsx --env-file=../.env cron-jobs.ts"
   },
   "dependencies": {
     "@chequebook/shared": "workspace:*",
