@@ -1,5 +1,5 @@
 # Chequebook. Run inside WSL with Node 22 (nvm use) and Foundry.
-.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo parity db-start db-migrate api-dev test-backend api-smoke
+.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo parity db-start db-migrate api-dev test-backend api-smoke demo-all
 
 install:
 	pnpm install
@@ -76,3 +76,7 @@ api-smoke:
 # cron-job.org tick jobs (needs CRONJOB_API_KEY in .env): make cron-setup | cron-status | cron-pause | cron-resume
 cron-%:
 	pnpm --silent --filter @chequebook/scripts cron-jobs $*
+
+# §12 steps 3–6 + route events on the deployed stack, hands-off (cron ticks do the work)
+demo-all:
+	pnpm --silent --filter @chequebook/scripts demo-flow $(API_BASE)
