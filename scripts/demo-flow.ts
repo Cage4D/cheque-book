@@ -35,8 +35,16 @@ const log = (m: string) => console.log(`[${String(Math.round((Date.now() - t0) /
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 let cookie = "";
 
+/** fetch with retries on transient network errors (the watcher must not die on one ECONNRESET). */
+async function fetchRetry(url: string, init: RequestInit, tries = 4): Promise<Response> {
+  for (let k = 1; ; k++) {
+    try { return await fetch(url, init); }
+    catch (e) { if (k >= tries) throw e; await sleep(2_000 * k); }
+  }
+}
+
 async function api(method: string, path: string, body?: unknown, expect?: number) {
-  const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetchRetry(BASE + path, { method, headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const sc = r.headers.get("set-cookie");
   if (sc) cookie = sc.split(";")[0];
   const j: any = await r.json().catch(() => ({}));
@@ -46,7 +54,7 @@ async function api(method: string, path: string, body?: unknown, expect?: number
 async function until<T>(label: string, fn: () => Promise<T | undefined | false>, timeoutMs = 600_000, everyMs = 10_000): Promise<T> {
   const end = Date.now() + timeoutMs;
   for (;;) {
-    const v = await fn();
+    const v = await fn().catch(e => { log(`(transient: ${e?.cause?.code ?? e?.message ?? e}; retrying)`); return undefined; });
     if (v) { log(`✓ ${label}`); return v as T; }
     if (Date.now() > end) throw new Error(`timed out: ${label}`);
     await sleep(everyMs);
@@ -134,7 +142,7 @@ const site = () => api("GET", "/demo-merchant/status", undefined, 200);
 async function pq(action: string, params: any, path: string, body: (prep: any) => any) {
   const prep = await api("POST", "/merchants/me/pq/prepare", { action, ...(params ? { params } : {}) }, 201);
   for (let k = 0; k < 18; k++) { // a previous PQ tx may still be pending; the API answers 409 until it's mined
-    const r = await fetch(BASE + path, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(body(prep)) });
+    const r = await fetchRetry(BASE + path, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(body(prep)) });
     const j: any = await r.json();
     if (r.status === 201) { await pub.waitForTransactionReceipt({ hash: j.relayerTx.hash }); return j.relayerTx; }
     if (r.status !== 409) throw new Error(`${path} → ${r.status} ${JSON.stringify(j)}`);
