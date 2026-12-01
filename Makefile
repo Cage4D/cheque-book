@@ -48,3 +48,7 @@ parity:
 	cd contracts && forge test --match-path test/Parity.t.sol
 	pnpm --filter @chequebook/shared build
 	pnpm --filter @chequebook/shared test
+
+# Northwind Hosting demo merchant: register (ML-DSA-65) + "Starter" plan. Idempotent.
+seed-demo:
+	pnpm --silent --filter @chequebook/scripts seed-demo

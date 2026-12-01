@@ -9,7 +9,8 @@
     "pq-vectors": "tsx pq-vectors.ts",
     "check-opcodes": "tsx check-opcodes.ts",
     "verify": "tsx verify.ts",
-    "sync-addresses": "tsx sync-addresses.ts"
+    "sync-addresses": "tsx sync-addresses.ts",
+    "seed-demo": "tsx --env-file=../.env seed-demo.ts"
   },
   "dependencies": {
     "@chequebook/shared": "workspace:*",
