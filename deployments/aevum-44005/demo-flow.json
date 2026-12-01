@@ -1,0 +1,66 @@
+{
+  "base": "https://chequebook-api.vercel.app/v1",
+  "startedAt": "2026-12-01T12:44:14.227Z",
+  "steps": {
+    "writeCheques": {
+      "bookId": "cmx4ovevj000c08l5edjqr9cs",
+      "payer": "0xaD5a9d0E394FBD8e32b6bCC480B2ad2AAF53302d",
+      "startTime": "1796129112"
+    },
+    "cancel3": {
+      "tx": "0xf0b0de78250a358dea526b3e034eb8420608ed5e132a7d076fae0477401da345",
+      "url": "https://explorer-test.qday.info/tx/0xf0b0de78250a358dea526b3e034eb8420608ed5e132a7d076fae0477401da345"
+    },
+    "cash1": {
+      "tx": "0xc5ee665b28293e2f657167d3ec4f00f4b45eaf340fd6c94eb8c1fa458a5804e6",
+      "url": "https://explorer-test.qday.info/tx/0xc5ee665b28293e2f657167d3ec4f00f4b45eaf340fd6c94eb8c1fa458a5804e6"
+    },
+    "bounce2": {
+      "attempts": 1,
+      "nextAttemptAt": "2026-12-01T12:50:11.589Z",
+      "tx": "0xc1f5d778301f82c2525d16103c8ed43cb5dcc5cf6e077d9f1cbe7c735a23a090",
+      "url": "https://explorer-test.qday.info/tx/0xc1f5d778301f82c2525d16103c8ed43cb5dcc5cf6e077d9f1cbe7c735a23a090"
+    },
+    "retry2": {
+      "topUpTx": "0x05554ff739bc6738b9e91c834b400b17e57df23b9b5d63e0e8038f92be20c18b",
+      "cashTx": "0xdb8de11ae1f1d8f2ea50d09856385c8117164ca27b990221004a9c6344d5a6a1",
+      "url": "https://explorer-test.qday.info/tx/0xdb8de11ae1f1d8f2ea50d09856385c8117164ca27b990221004a9c6344d5a6a1"
+    }
+  },
+  "route": {
+    "payoutBefore": "0x75cc2ed27f9d4fe3398cdcb1ad765b36d539610b",
+    "target": "0x8c1e850bfe04ca0be1b06b01edda62316c607b93",
+    "scheduleA": {
+      "hash": "0xa7c99ed4eaf9f1e404c8d6603a1b0397e579b04596f98f12f5224775bd3497f6",
+      "explorerUrl": "https://explorer-test.qday.info/tx/0xa7c99ed4eaf9f1e404c8d6603a1b0397e579b04596f98f12f5224775bd3497f6"
+    },
+    "cancelA": {
+      "hash": "0x8054f939a043e2b79009b8d5afa9c424f035111d1fe8378e575ccdc5aab809c5",
+      "explorerUrl": "https://explorer-test.qday.info/tx/0x8054f939a043e2b79009b8d5afa9c424f035111d1fe8378e575ccdc5aab809c5"
+    },
+    "scheduleB": {
+      "hash": "0x514eacd78c0de3d44f30aeb17ba83bfb45904db968640e2872d6d2245529a7b5",
+      "explorerUrl": "https://explorer-test.qday.info/tx/0x514eacd78c0de3d44f30aeb17ba83bfb45904db968640e2872d6d2245529a7b5"
+    },
+    "payoutAfter": "0x8c1e850bfe04ca0be1b06b01edda62316c607b93",
+    "activateTx": "0x1b8f13cf308271e7f500c445a12cfefe214f3630409cce1259f36dafc79f27d5"
+  },
+  "northwind": {
+    "activeUntil": "2026-12-01T12:52:35.000Z",
+    "routeNotice": {
+      "kind": "changed",
+      "txHash": "0x1b8f13cf308271e7f500c445a12cfefe214f3630409cce1259f36dafc79f27d5",
+      "newPayout": "0x8c1e850bfe04ca0be1b06b01edda62316c607b93"
+    },
+    "verifiedTypes": [
+      "route.changed",
+      "route.change_scheduled",
+      "route.change_cancelled",
+      "cheque.cashed",
+      "cheque.bounced",
+      "cheque.cancelled",
+      "ping"
+    ]
+  },
+  "finishedAt": "2026-12-01T12:57:21.015Z"
+}
