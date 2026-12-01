@@ -1,0 +1,8 @@
+Chequebook — third-party notices
+
+- eth-act/ml-dsa-fv (MIT) — ML-DSA-65 EVM verifier bytecode (MlDsaOpt/65/v3),
+  deployed on Aevum at 0x3066c6fff86d50FcEC743A6CD9f363e710919919.
+  https://github.com/eth-act/ml-dsa-fv
+- @noble/post-quantum (MIT) — ML-DSA-65 key generation and signing.
+  https://github.com/paulmillr/noble-post-quantum
+- viem (MIT), Foundry / forge-std (MIT/Apache-2.0).

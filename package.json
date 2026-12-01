@@ -1,0 +1,20 @@
+{
+  "name": "chequebook",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@10.18.0",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "spike:pq": "pnpm --filter @chequebook/scripts pq-spike",
+    "spike:erc3009": "pnpm --filter @chequebook/scripts erc3009-spike"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

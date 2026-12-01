@@ -1,0 +1,16 @@
+{
+  "name": "@chequebook/scripts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pq-spike": "tsx --env-file-if-exists=../.env pq-spike.ts",
+    "erc3009-spike": "tsx --env-file-if-exists=../.env erc3009-spike.ts"
+  },
+  "dependencies": {
+    "@chequebook/shared": "workspace:*",
+    "@noble/hashes": "^2.4.0",
+    "@noble/post-quantum": "^0.7.1",
+    "viem": "^2.58.8"
+  }
+}
