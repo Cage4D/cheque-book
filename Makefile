@@ -1,0 +1,32 @@
+# Chequebook. Run inside WSL with Node 22 (nvm use) and Foundry.
+.PHONY: install build test test-fork coverage gas check-opcodes vectors spikes
+
+install:
+	pnpm install
+	git submodule update --init --recursive
+
+build:
+	cd contracts && forge build
+	pnpm -r build
+
+test:
+	cd contracts && forge test
+
+# Real tUSD8 + real ML-DSA-65 verifier on an Aevum fork (shanghai).
+test-fork:
+	cd contracts && FORK=true forge test --match-path 'test/fork/*' -vv
+
+coverage:
+	cd contracts && forge coverage --no-match-path 'test/fork/*' --report summary
+
+gas:
+	cd contracts && FORK=true forge test --match-path 'test/fork/*' -vv | grep -E '^\s+gas '
+
+check-opcodes: build
+	pnpm --silent --filter @chequebook/scripts check-opcodes
+
+vectors:
+	pnpm --filter @chequebook/scripts pq-vectors
+
+spikes:
+	pnpm spike:pq && pnpm spike:erc3009
