@@ -6,10 +6,11 @@
  *   4. cash-1:  cheque 1 cashes on its date
  *   5. bounce-2: payer empties its wallet → cheque 2 bounces (on-chain record) → payer tops up → retry cashes it
  *   6. cancel-3: cheque 3 is cancelled gaslessly
- *   +  route: PQ schedule → cancel (route.change_scheduled / route.change_cancelled), then PQ schedule → auto-activate
- *      after the 120 s delay (route.changed)
+ *   +  route: PQ schedule → immediate cancel (route.change_scheduled / route.change_cancelled), then PQ schedule →
+ *      auto-activated by the relay tick after the 120 s delay (route.changed)
  * Ends by checking the Northwind site received VERIFIED webhooks for every event type. Writes deployments/aevum-44005/demo-flow.json.
- * Env (.env): DEPLOYER_PRIVATE_KEY (treasury), DEMO_ADMIN_PRIVATE_KEY, DEMO_PAYER_PRIVATE_KEY, DEMO_PAYOUT2_PRIVATE_KEY; key card in .secrets/
+ * Env (.env): DEPLOYER_PRIVATE_KEY (treasury), DEMO_ADMIN_PRIVATE_KEY, DEMO_PAYER_PRIVATE_KEY, DEMO_PAYOUT_PRIVATE_KEY,
+ *   DEMO_PAYOUT2_PRIVATE_KEY (Northwind alternates between the two payouts on each run); key card in .secrets/
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -68,6 +69,17 @@ async function transferUsd(from: typeof admin, to: Hex, amount: bigint) {
   const ping = await api("POST", "/merchants/me/webhook/test", {}, 201);
   if (!ping.ok) throw new Error(`ping failed: ${JSON.stringify(ping)}`);
   log("setup: Northwind webhook → Northwind site; signed ping verified");
+  // recycle: cheques paid Northwind's payout addresses (our keys) → sweep their tUSD8 back to the treasury
+  for (const k of ["DEMO_PAYOUT_PRIVATE_KEY", "DEMO_PAYOUT2_PRIVATE_KEY"]) {
+    const acct = privateKeyToAccount(key(k));
+    const bal = await usd(acct.address);
+    if (bal === 0n) continue;
+    if ((await pub.getBalance({ address: acct.address })) < parseEther("0.0005")) {
+      await pub.waitForTransactionReceipt({ hash: await wallet(treasury).sendTransaction({ to: acct.address, value: parseEther("0.002"), type: "legacy" }) });
+    }
+    await transferUsd(acct, treasury.address, bal);
+    log(`recycled ${Number(bal) / 1e6} tUSD8 from ${acct.address} to the treasury`);
+  }
   // payer: 1.0 tUSD8 (two cheques) and a little gas for its own transfers
   if ((await pub.getBalance({ address: payer.address })) < parseEther("0.002")) {
     await pub.waitForTransactionReceipt({ hash: await wallet(treasury).sendTransaction({ to: payer.address, value: parseEther("0.005"), type: "legacy" }) });
@@ -117,7 +129,6 @@ const card = JSON.parse(readFileSync(join(root, ".secrets/northwind.keycard.json
 const sk = hexToBytes(card.secretKey);
 const me = await api("GET", "/merchants/me", undefined, 200);
 const site = () => api("GET", "/demo-merchant/status", undefined, 200);
-const seen = async (type: string) => (await site()).lastEvents.some((e: any) => e.type === type && e.verified);
 async function pq(action: string, params: any, path: string, body: (prep: any) => any) {
   const prep = await api("POST", "/merchants/me/pq/prepare", { action, ...(params ? { params } : {}) }, 201);
   for (let k = 0; k < 18; k++) { // a previous PQ tx may still be pending; the API answers 409 until it's mined
@@ -129,17 +140,24 @@ async function pq(action: string, params: any, path: string, body: (prep: any) =
   }
   throw new Error(`${path}: still conflicting`);
 }
-const throwaway = privateKeyToAccount(key("DEMO_PAYOUT2_PRIVATE_KEY")).address; // first change is cancelled anyway
-out.route = { payoutBefore: me.payout };
-out.route.scheduleA = await pq("SCHEDULE_PAYOUT", { newPayout: throwaway }, "/merchants/me/payout-change", p => ({ newPayout: throwaway, deadline: Number(p.deadline), pqSig: mldsa65Sign(sk, p.digest) }));
+// Alternate between Northwind's two payout addresses so the demo can be re-run (each run flips the payout).
+const payout1 = privateKeyToAccount(key("DEMO_PAYOUT_PRIVATE_KEY")).address;
+const target = me.payout === payout2.toLowerCase() ? payout1 : payout2;
+const typesSeen = async () => (await site()).lastEvents.filter((e: any) => e.verified).map((e: any) => e.id);
+const before = new Set(await typesSeen());
+const fresh = async (type: string) => (await site()).lastEvents.some((e: any) => e.type === type && e.verified && !before.has(e.id));
+out.route = { payoutBefore: me.payout, target: target.toLowerCase() };
+// A: schedule, then cancel at once (well inside the 120 s delay; waiting for the webhook first could miss it)
+out.route.scheduleA = await pq("SCHEDULE_PAYOUT", { newPayout: target }, "/merchants/me/payout-change", p => ({ newPayout: target, deadline: Number(p.deadline), pqSig: mldsa65Sign(sk, p.digest) }));
 log(`route: payout change scheduled (ML-DSA-65 verified on-chain) ${out.route.scheduleA.explorerUrl}`);
-await until("route.change_scheduled webhook at Northwind", () => seen("route.change_scheduled"), 300_000);
 out.route.cancelA = await pq("CANCEL_PAYOUT_CHANGE", null, "/merchants/me/payout-change/cancel", p => ({ deadline: Number(p.deadline), pqSig: mldsa65Sign(sk, p.digest) }));
-log(`route: change cancelled ${out.route.cancelA.explorerUrl}`);
-await until("route.change_cancelled webhook at Northwind", () => seen("route.change_cancelled"), 300_000);
-out.route.scheduleB = await pq("SCHEDULE_PAYOUT", { newPayout: payout2 }, "/merchants/me/payout-change", p => ({ newPayout: payout2, deadline: Number(p.deadline), pqSig: mldsa65Sign(sk, p.digest) }));
-log(`route: change to ${payout2} scheduled; the route tick activates it after the 120 s delay`);
-await until("route.changed webhook at Northwind (auto-activated by the relay tick)", () => seen("route.changed"), 600_000);
+log(`route: change cancelled during the delay ${out.route.cancelA.explorerUrl}`);
+await until("route.change_scheduled webhook at Northwind", () => fresh("route.change_scheduled"), 300_000);
+await until("route.change_cancelled webhook at Northwind", () => fresh("route.change_cancelled"), 300_000);
+// B: schedule and let the relay tick activate it after the delay
+out.route.scheduleB = await pq("SCHEDULE_PAYOUT", { newPayout: target }, "/merchants/me/payout-change", p => ({ newPayout: target, deadline: Number(p.deadline), pqSig: mldsa65Sign(sk, p.digest) }));
+log(`route: change to ${target} scheduled again; the relay tick activates it after the 120 s delay`);
+await until("route.changed webhook at Northwind (auto-activated by the relay tick)", () => fresh("route.changed"), 600_000);
 const m = (await pub.readContract({ address: REGISTRY, abi: chequeRegistryAbi, functionName: "merchants", args: [1n] })) as readonly any[];
 out.route.payoutAfter = String(m[2]).toLowerCase();
 const act = (await site()).lastEvents.find((e: any) => e.type === "route.changed");
