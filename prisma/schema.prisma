@@ -108,7 +108,9 @@ model ChainEvent {
 model WebhookDelivery {
   id            String    @id @default(cuid())
   merchantId    Int
-  eventId       String
+  eventId       String // payload id: `${txHash}:${logIndex}`, `expired:<chequeId>`, `ping:<cuid>`
+  type          String // cheque.cashed | cheque.bounced | … | ping
+  payload       Json // the exact body sent on every attempt (stable for idempotency)
   url           String
   attempt       Int
   status        Int?
@@ -128,6 +130,10 @@ model RelayerTx {
   nonce      Int
   kind       String // CASH | CANCEL | ACTIVATE | PQ_SCHEDULE | PQ_CANCEL | PQ_ROTATE | FAUCET | DRILL | ...
   ref        String
+  to         String?
+  data       String? // calldata, kept so txtrack can re-send the same nonce if the node drops the tx
+  value      BigInt?
+  gas        BigInt?
   status     String // PENDING | MINED_OK | MINED_REVERT | REPLACED
   gasPrice   BigInt
   sentAt     DateTime @default(now())
@@ -186,4 +192,24 @@ model FaucetClaim {
   txUsd     String?
   txGas     String?
   createdAt DateTime @default(now())
+}
+
+// ── demo merchant site ("Northwind Hosting"): its own config + received webhooks (spec §7.6) ──
+
+model DemoReceiver {
+  id          Int      @id @default(1)
+  secretEnc   String // the webhook signing secret, as the merchant would paste into its own site (AES-GCM)
+  activeUntil DateTime?
+  routeNotice Json?
+  updatedAt   DateTime @updatedAt
+}
+
+model DemoReceiverEvent {
+  id         String   @id // X-Chequebook-Id (dedupe)
+  type       String
+  verified   Boolean
+  payload    Json
+  receivedAt DateTime @default(now())
+
+  @@index([receivedAt])
 }

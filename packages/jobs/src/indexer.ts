@@ -1,10 +1,12 @@
-import { decodeEventLog, decodeFunctionData, getAddress, keccak256, toHex, type Hex, type Log } from "viem";
-import { chequeRegistryAbi, DEPLOYMENT, REGISTRY } from "@chequebook/shared";
+import { decodeEventLog, decodeFunctionData, keccak256, parseAbiItem, toHex, type Hex, type Log } from "viem";
+import { chequeRegistryAbi, DEPLOYMENT, REGISTRY, TUSD8 } from "@chequebook/shared";
 import { db, Prisma } from "./db.ts";
-import { pub } from "./chain.ts";
+import { pub, explorerTx } from "./chain.ts";
 import { env } from "./env.ts";
+import { enqueueWebhook, type WebhookType } from "./webhooks.ts";
 
 export const REGISTRY_CURSOR = "registry";
+const AUTH_CANCELED = parseAbiItem("event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce)");
 
 /** Bounce retry backoff (spec §8.1): 1, 5, 15 min, then hourly; demo: next tick (~60 s). */
 export function bounceBackoffMs(bounceCount: number, demo = env().DEMO_MODE): number {
@@ -12,9 +14,15 @@ export function bounceBackoffMs(bounceCount: number, demo = env().DEMO_MODE): nu
   return [60_000, 300_000, 900_000][bounceCount - 1] ?? 3_600_000;
 }
 
-type Decoded = { log: Log; name: string; args: Record<string, any> };
+export function amountDisplay6(v: bigint): string {
+  const whole = v / 1_000_000n, frac = (v % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return `${whole}.${frac.padEnd(2, "0")}`;
+}
+
+type Decoded = { log: Log; source: "registry" | "token"; name: string; args: Record<string, any> };
 
 const lower = (a: string) => a.toLowerCase();
+const ZERO32 = "0x" + "0".repeat(64);
 const json = (args: Record<string, any>) =>
   JSON.parse(JSON.stringify(args, (_, v) => (typeof v === "bigint" ? v.toString() : typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v) ? v.toLowerCase() : v)));
 
@@ -31,9 +39,10 @@ async function pqKeyFromTx(hash: Hex, fn: "registerMerchant" | "rotatePQKey"): P
 }
 
 /**
- * One bounded indexer pass over ChequeRegistry events (spec §8.1 "index"; the tick in BE-4 calls this too).
- * Safe to run concurrently: each chunk re-checks the cursor under pg_try_advisory_xact_lock and applies
- * everything (ChainEvent upserts + mirrors + cursor) in ONE DB transaction. Network reads happen outside it.
+ * One bounded indexer pass (spec §8.1 "index"): ChequeRegistry events + tUSD8 AuthorizationCanceled for our
+ * nonces, in ≤ LOG_CHUNK-block chunks up to head − CONFIRMATIONS. Safe to run concurrently: each chunk re-checks
+ * the cursor under pg_try_advisory_xact_lock and applies ChainEvents + mirrors + webhook enqueues + cursor in ONE
+ * DB transaction. Network reads happen outside it.
  */
 export async function indexRegistry(opts: { maxChunks?: number; budgetMs?: number } = {}) {
   const started = Date.now();
@@ -49,15 +58,21 @@ export async function indexRegistry(opts: { maxChunks?: number; budgetMs?: numbe
     if (from > safeHead) break;
     const to = from + BigInt(e.LOG_CHUNK) - 1n < safeHead ? from + BigInt(e.LOG_CHUNK) - 1n : safeHead;
 
-    const logs = await pub().getLogs({ address: REGISTRY, fromBlock: from, toBlock: to });
+    const [regLogs, tokLogs] = await Promise.all([
+      pub().getLogs({ address: REGISTRY, fromBlock: from, toBlock: to }),
+      pub().getLogs({ address: TUSD8, event: AUTH_CANCELED, fromBlock: from, toBlock: to }),
+    ]);
     const decoded: Decoded[] = [];
-    for (const log of logs) {
+    for (const log of regLogs) {
       try {
         const d = decodeEventLog({ abi: chequeRegistryAbi, data: log.data, topics: log.topics });
-        decoded.push({ log, name: d.eventName, args: (d.args ?? {}) as Record<string, any> });
+        decoded.push({ log, source: "registry", name: d.eventName, args: (d.args ?? {}) as Record<string, any> });
       } catch { /* not ours */ }
     }
-    // pre-fetch what needs the network (outside the DB transaction)
+    for (const log of tokLogs) decoded.push({ log, source: "token", name: "AuthorizationCanceled", args: log.args as Record<string, any> });
+    decoded.sort((a, b) => Number(a.log.blockNumber! - b.log.blockNumber!) || a.log.logIndex! - b.log.logIndex!);
+
+    // network reads outside the DB transaction
     const pks = new Map<string, Hex | null>();
     for (const d of decoded) {
       if (d.name === "MerchantRegistered") pks.set(d.log.transactionHash!, await pqKeyFromTx(d.log.transactionHash!, "registerMerchant"));
@@ -82,12 +97,41 @@ export async function indexRegistry(opts: { maxChunks?: number; budgetMs?: numbe
     chunks++;
     events += decoded.length;
   }
-  return { chunks, events, head, skipped, ms: Date.now() - started };
+  return { processed: events, chunks, head, skipped, ms: Date.now() - started };
+}
+
+/** The cheque row (if this book came through our API) + its merchant, for webhook routing and payload. */
+async function chequeCtx(tx: Prisma.TransactionClient, nonce: string) {
+  return tx.cheque.findUnique({ where: { nonce: lower(nonce) }, include: { book: { include: { plan: true } } } });
+}
+
+function chequeData(d: Decoded, c: Awaited<ReturnType<typeof chequeCtx>>, extra: Record<string, unknown> = {}) {
+  const amount: bigint | undefined = d.args.amount ?? c?.book.plan.amount;
+  return {
+    merchantId: c?.book.plan.merchantId ?? null, planId: d.args.planId !== undefined ? Number(d.args.planId) : c?.book.planId ?? null,
+    chequebookId: c?.bookId ?? null, payer: lower(d.args.from ?? d.args.authorizer ?? c?.book.payer ?? ""), index: d.args.i !== undefined ? Number(d.args.i) : c?.i ?? null,
+    nonce: lower(d.args.nonce), amount: amount?.toString() ?? null, amountDisplay: amount !== undefined ? amountDisplay6(amount) : null,
+    txHash: d.log.transactionHash, blockNumber: d.log.blockNumber!.toString(), explorerUrl: explorerTx(d.log.transactionHash!), ...extra,
+  };
 }
 
 async function applyEvent(tx: Prisma.TransactionClient, d: Decoded, pks: Map<string, Hex | null>, at: Date) {
   const { log, name, args } = d;
   const id = `${log.transactionHash}:${log.logIndex}`;
+  const hook = (merchantId: number | null | undefined, type: WebhookType, data: Record<string, unknown>) =>
+    merchantId ? enqueueWebhook(tx, merchantId, id, type, data, at) : Promise.resolve(false);
+
+  if (d.source === "token") {
+    // only nonces that belong to books we hold; a direct cancel on tUSD8 by the payer counts too
+    const c = await chequeCtx(tx, args.nonce);
+    if (!c) return;
+    const created = await tx.chainEvent.createMany({ data: [{ id, blockNumber: log.blockNumber!, txHash: log.transactionHash!, logIndex: log.logIndex!, name, args: json(args), planId: c.book.planId, merchantId: c.book.plan.merchantId }], skipDuplicates: true });
+    if (!created.count) return;
+    const upd = await tx.cheque.updateMany({ where: { id: c.id, status: { notIn: ["CANCELLED", "CASHED"] } }, data: { status: "CANCELLED", cancelTx: log.transactionHash!, nextAttemptAt: null } });
+    if (upd.count) await hook(c.book.plan.merchantId, "cheque.cancelled", chequeData(d, c));
+    return;
+  }
+
   const merchantId = args.id !== undefined ? Number(args.id) : args.merchantId !== undefined ? Number(args.merchantId) : null;
   const planId = args.planId !== undefined ? Number(args.planId) : null;
   const created = await tx.chainEvent.createMany({
@@ -95,6 +139,7 @@ async function applyEvent(tx: Prisma.TransactionClient, d: Decoded, pks: Map<str
     skipDuplicates: true,
   });
   if (created.count === 0) return; // already applied (idempotent replay)
+  const routeData = (extra: Record<string, unknown>) => ({ merchantId, txHash: log.transactionHash, blockNumber: log.blockNumber!.toString(), explorerUrl: explorerTx(log.transactionHash!), ...extra });
 
   switch (name) {
     case "MerchantRegistered": {
@@ -115,20 +160,24 @@ async function applyEvent(tx: Prisma.TransactionClient, d: Decoded, pks: Map<str
     }
     case "RouteChangeScheduled":
       await tx.merchant.update({ where: { id: merchantId! }, data: { pendingPayout: lower(args.newPayout), pendingAt: new Date(Number(args.pendingAt) * 1000) } });
+      await hook(merchantId, "route.change_scheduled", routeData({ newPayout: lower(args.newPayout), activeAt: new Date(Number(args.pendingAt) * 1000).toISOString() }));
       break;
     case "RouteChangeCancelled":
       await tx.merchant.update({ where: { id: merchantId! }, data: { pendingPayout: null, pendingAt: null } });
+      await hook(merchantId, "route.change_cancelled", routeData({}));
       break;
     case "RouteChanged":
       await tx.merchant.update({ where: { id: merchantId! }, data: { payout: lower(args.newPayout), pendingPayout: null, pendingAt: null } });
+      await hook(merchantId, "route.changed", routeData({ oldPayout: lower(args.oldPayout), newPayout: lower(args.newPayout) }));
       break;
     case "PQKeyRotated": {
       const pk = pks.get(log.transactionHash!);
       await tx.merchant.update({ where: { id: merchantId! }, data: { pqKeyHash: args.newHash, pqPublicKey: pk ? Buffer.from(pk.slice(2), "hex") : null } });
+      await hook(merchantId, "pq.key_rotated", routeData({ oldHash: args.oldHash, newHash: args.newHash }));
       break;
     }
     case "DomainSet":
-      await tx.merchant.update({ where: { id: merchantId! }, data: { domainVerifiedAt: args.domainHash === "0x" + "0".repeat(64) ? null : at } });
+      await tx.merchant.update({ where: { id: merchantId! }, data: { domainVerifiedAt: args.domainHash === ZERO32 ? null : at } });
       break;
     case "PlanCreated":
       await tx.plan.upsert({
@@ -143,26 +192,36 @@ async function applyEvent(tx: Prisma.TransactionClient, d: Decoded, pks: Map<str
     case "PlanDeactivated":
       await tx.plan.update({ where: { id: planId! }, data: { active: false } });
       break;
-    case "ChequeCashed":
+    case "ChequeCashed": {
+      const c = await chequeCtx(tx, args.nonce);
       await tx.cheque.updateMany({ where: { nonce: lower(args.nonce) }, data: { status: "CASHED", cashTx: log.transactionHash!, nextAttemptAt: null } });
+      const plan = await tx.plan.findUnique({ where: { id: planId! } });
+      await hook(plan?.merchantId, "cheque.cashed", chequeData(d, c, { payout: lower(args.payout) }));
       break;
+    }
     case "ChequeBounced": {
+      const c = await chequeCtx(tx, args.nonce);
       const n = Number(args.bounceCount);
       await tx.cheque.updateMany({
         where: { nonce: lower(args.nonce), status: { in: ["UPCOMING", "CASHING", "BOUNCED"] } },
-        data: { status: "BOUNCED", attempts: n, nextAttemptAt: new Date(at.getTime() + bounceBackoffMs(n)) },
+        data: { status: "BOUNCED", attempts: n, nextAttemptAt: new Date(Math.max(Date.now(), at.getTime()) + bounceBackoffMs(n)) },
       });
+      const plan = await tx.plan.findUnique({ where: { id: planId! } });
+      await hook(plan?.merchantId, "cheque.bounced", chequeData(d, c, { bounceCount: n, reasonHash: args.reasonHash, nextAttemptAt: c ? new Date(Math.max(Date.now(), at.getTime()) + bounceBackoffMs(n)).toISOString() : null }));
       break;
     }
-    case "ChequeCancelled":
-      await tx.cheque.updateMany({ where: { nonce: lower(args.nonce) }, data: { status: "CANCELLED", cancelTx: log.transactionHash!, nextAttemptAt: null } });
+    case "ChequeCancelled": {
+      const c = await chequeCtx(tx, args.nonce);
+      if (!c) break;
+      const upd = await tx.cheque.updateMany({ where: { id: c.id, status: { notIn: ["CANCELLED", "CASHED"] } }, data: { status: "CANCELLED", cancelTx: log.transactionHash!, nextAttemptAt: null } });
+      if (upd.count) await hook(c.book.plan.merchantId, "cheque.cancelled", chequeData(d, c));
+      else await tx.cheque.update({ where: { id: c.id }, data: { cancelTx: log.transactionHash! } });
       break;
+    }
   }
 }
 
-/** On-demand catch-up for API reads (bounded; the BE-4 tick keeps it current). */
+/** On-demand catch-up for API reads (bounded; the index tick keeps it current). */
 export async function catchUp(budgetMs = 8_000) {
   return indexRegistry({ maxChunks: 50, budgetMs });
 }
-
-export const checksum = (a: string) => getAddress(a);

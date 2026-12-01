@@ -68,7 +68,7 @@ export async function submitPq(kind: "PQ_SCHEDULE" | "PQ_CANCEL" | "PQ_ROTATE", 
   } catch (e) {
     throw new AppError("CHAIN_REVERT", `simulation reverted: ${revertName(e)}`, 400);
   }
-  const { hash } = await sendRelayerTx({ kind, ref, to: REGISTRY, data, gas: (gas * 12n) / 10n });
+  const { hash } = await sendRelayerTx({ kind, ref, to: REGISTRY, data, gas: (gas * 12n) / 10n, dedupe: true });
   return { hash, explorerUrl: explorerTx(hash) };
 }
 

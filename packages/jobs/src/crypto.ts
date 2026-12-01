@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { env } from "@chequebook/jobs";
+import { env } from "./env.ts";
 
 /** AES-256-GCM for merchant webhook secrets at rest: "v1:" + base64(iv ‖ tag ‖ ciphertext). */
 export function encryptSecret(plain: string): string {

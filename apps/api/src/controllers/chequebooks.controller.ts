@@ -106,7 +106,7 @@ export class ChequebooksController {
     const payer = getAddress(c.book.payer);
     const typed = cancelAuthTypedData({ authorizer: payer, nonce: c.nonce as Hex });
     if (!(await verifySig(payer, typed, sig))) throw new AppError("INVALID_SIGNATURE", "invalid CancelAuthorization signature");
-    const upd = await db().cheque.updateMany({ where: { id: c.id, status: { in: ["UPCOMING", "BOUNCED"] } }, data: { status: "CANCEL_REQUESTED", cancelSig: sig } });
+    const upd = await db().cheque.updateMany({ where: { id: c.id, status: { in: ["UPCOMING", "BOUNCED"] } }, data: { status: "CANCEL_REQUESTED", cancelSig: sig, nextAttemptAt: new Date() } });
     if (!upd.count) throw new AppError("CANCEL_NOT_ALLOWED", "cheque changed state; reload", 409);
     return { id, i, status: "CANCEL_REQUESTED" };
   }

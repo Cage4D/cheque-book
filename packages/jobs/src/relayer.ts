@@ -16,7 +16,12 @@ export type RelayerTxRequest = {
   account?: PrivateKeyAccount; // default: the relayer
   gasPrice?: bigint; // default: network gas price; replacements pass a bump
   nonce?: number; // replacements only: re-use a specific nonce
+  /** Refuse (CONFLICT, nothing broadcast) if a PENDING tx with this kind+ref exists. Checked under the lock. */
+  dedupe?: boolean;
 };
+
+/** Test-only fault injection (kill a pass right after broadcast / right before it). Never set in production. */
+export const relayerTestHooks: { beforeBroadcast?: () => void; afterBroadcast?: () => void } = {};
 
 /**
  * The ONLY way the backend sends a transaction (spec §8.2). Serialises all senders of one address across
@@ -33,6 +38,10 @@ export async function sendRelayerTx(req: RelayerTxRequest): Promise<{ hash: Hex;
 
   return db().$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"relayer:" + address}))`;
+    if (req.dedupe) {
+      const dup = await tx.relayerTx.findFirst({ where: { kind: req.kind, ref: req.ref, status: "PENDING", sentAt: { gt: new Date(Date.now() - 180_000) } } });
+      if (dup) throw new AppError("CONFLICT", `${req.kind} for ${req.ref} already in flight (${dup.hash})`, 409);
+    }
     let nonce: number;
     if (req.nonce !== undefined) nonce = req.nonce;
     else {
@@ -46,11 +55,14 @@ export async function sendRelayerTx(req: RelayerTxRequest): Promise<{ hash: Hex;
       type: "legacy", chainId: chain().id, nonce, gas: req.gas, gasPrice, to: req.to, data: req.data, value: req.value ?? 0n,
     });
     const hash = keccak256(serialized);
-    await tx.relayerTx.create({ data: { hash, from: address, nonce, kind: req.kind, ref: req.ref, status: "PENDING", gasPrice } });
+    await tx.relayerTx.create({
+      data: { hash, from: address, nonce, kind: req.kind, ref: req.ref, status: "PENDING", gasPrice, to: req.to.toLowerCase(), data: req.data ?? null, value: req.value ?? 0n, gas: req.gas },
+    });
     if (req.nonce === undefined) {
       await tx.relayerState.upsert({ where: { address }, create: { address, nextNonce: nonce + 1 }, update: { nextNonce: nonce + 1 } });
     }
     if (req.onSent) await req.onSent(tx, hash);
+    relayerTestHooks.beforeBroadcast?.();
     try {
       await c.sendRawTransaction({ serializedTransaction: serialized });
     } catch (e: any) {
@@ -58,6 +70,7 @@ export async function sendRelayerTx(req: RelayerTxRequest): Promise<{ hash: Hex;
       // "already known" = this exact tx is in the mempool (e.g. a retry); keep the row.
       if (!/already known/i.test(msg)) throw new AppError("RELAYER_UNAVAILABLE", `broadcast failed: ${msg}`, 503);
     }
+    relayerTestHooks.afterBroadcast?.();
     return { hash, nonce };
   }, { timeout: 15_000, maxWait: 10_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }

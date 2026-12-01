@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { AppError } from "@chequebook/jobs";
+import { AppError } from "./errors.ts";
 
 function isPrivate(ip: string): boolean {
   if (isIP(ip) === 4) {
