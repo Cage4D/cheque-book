@@ -32,7 +32,13 @@ export const ROUTES: Route[] = [
   { method: "get", path: "/merchants/me/chequebooks", summary: "Books written to this merchant", tag: "merchant", auth: true, query: ["limit"] },
   { method: "put", path: "/merchants/me/webhook", summary: "Set webhook URL; returns the signing secret once (rotates on each call)", tag: "merchant", auth: true, body: zWebhookPut },
   { method: "get", path: "/merchants/me/deliveries", summary: "Webhook delivery log", tag: "merchant", auth: true, query: ["limit"] },
+  { method: "post", path: "/merchants/me/webhook/test", summary: "Send a signed ping now; returns the delivery result", tag: "merchant", auth: true },
   { method: "post", path: "/demo/faucet", summary: "DEMO_MODE: 0.6 tUSD8 + 0.01 tQDAY once per address", tag: "demo", body: zFaucet },
+  { method: "post", path: "/demo/nudge", summary: "DEMO_MODE: run one relay + index pass now (global 1 per 10 s)", tag: "demo" },
+  { method: "post", path: "/demo-merchant/config", summary: "Northwind site: store its webhook secret (demo merchant admin only)", tag: "demo", auth: true },
+  { method: "post", path: "/demo-merchant/webhook", summary: "Northwind site receiver: verifies HMAC + timestamp, dedupes on id", tag: "demo" },
+  { method: "get", path: "/demo-merchant/status", summary: "Northwind site: plan active until, last verified events, route notice", tag: "demo" },
+  { method: "post", path: "/tick/{job}", summary: "cron-job.org: index | relay | txtrack | webhooks | all (Bearer TICK_SECRET)", tag: "ticks", params: ["job"] },
 ];
 
 const schemaOf = (s: z.ZodTypeAny) => { try { return z.toJSONSchema(s, { io: "input", unrepresentable: "any" }); } catch { return { type: "object" }; } };

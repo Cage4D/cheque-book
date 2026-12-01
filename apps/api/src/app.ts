@@ -12,9 +12,11 @@ import { AuthController } from "./controllers/auth.controller.ts";
 import { MerchantController } from "./controllers/merchant.controller.ts";
 import { DemoController } from "./controllers/demo.controller.ts";
 import { DocsController } from "./controllers/docs.controller.ts";
+import { TickController } from "./controllers/tick.controller.ts";
+import { DemoMerchantController } from "./controllers/demo-merchant.controller.ts";
 
 @Module({
-  controllers: [PublicController, ChequebooksController, AuthController, MerchantController, DemoController, DocsController],
+  controllers: [PublicController, ChequebooksController, AuthController, MerchantController, DemoController, DemoMerchantController, TickController, DocsController],
   providers: [
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
@@ -25,7 +27,7 @@ class AppModule {}
 /** Builds the Nest app. No state lives in it beyond config + connection pools (spec §7.1). */
 export async function createApp(): Promise<NestExpressApplication> {
   const e = env(); // fail fast on bad config
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], bodyParser: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], bodyParser: true, rawBody: true });
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
   app.use(cookieParser());

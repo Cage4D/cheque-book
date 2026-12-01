@@ -2,7 +2,7 @@ import { Body, Controller, Post } from "@nestjs/common";
 import { encodeFunctionData, getAddress, parseEther, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { TUSD8, tusd8Abi, zFaucet } from "@chequebook/shared";
-import { AppError, db, env, explorerTx, pub, sendRelayerTx } from "@chequebook/jobs";
+import { AppError, db, env, explorerTx, pub, runTick, sendRelayerTx } from "@chequebook/jobs";
 import { parse } from "../common/http.ts";
 import { RateLimit } from "../common/rate-limit.ts";
 
@@ -38,5 +38,15 @@ export class DemoController {
     const t2 = await sendRelayerTx({ account: funder, kind: "FAUCET_GAS", ref: addr, to, value: FAUCET_GAS, gas: 21_000n,
       onSent: async (tx, hash) => { await tx.faucetClaim.update({ where: { address: addr }, data: { txGas: hash } }); } });
     return { address: addr, tusd8: { amount: FAUCET_TUSD8.toString(), tx: t1.hash, explorerUrl: explorerTx(t1.hash) }, tqday: { amount: FAUCET_GAS.toString(), tx: t2.hash, explorerUrl: explorerTx(t2.hash) } };
+  }
+
+  /** Runs one relay + index pass now (same idempotent code as the ticks) so the judge path doesn't wait for cron. */
+  @Post("nudge")
+  @RateLimit({ bucket: "nudge", max: 1, windowSec: 10, global: true })
+  async nudge() {
+    if (!env().DEMO_MODE) throw new AppError("DEMO_DISABLED", "demo endpoints are disabled", 404);
+    const relay = await runTick("relay", 8_000);
+    const index = await runTick("index", 6_000);
+    return JSON.parse(JSON.stringify({ relay, index }, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
   }
 }

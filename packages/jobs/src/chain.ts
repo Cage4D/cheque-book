@@ -11,7 +11,7 @@ export function chain() {
 
 /** HTTPS-only viem client (Aevum has no WebSocket). */
 export function pub(): PublicClient {
-  if (!g.__chequebookPub) g.__chequebookPub = createPublicClient({ chain: chain(), transport: http(env().RPC_URL, { retryCount: 2, timeout: 10_000 }) }) as PublicClient;
+  if (!g.__chequebookPub) g.__chequebookPub = createPublicClient({ chain: chain(), cacheTime: 0, transport: http(env().RPC_URL, { retryCount: 2, timeout: 10_000 }) }) as PublicClient;
   return g.__chequebookPub;
 }
 

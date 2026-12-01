@@ -4,7 +4,7 @@ import { getAddress, keccak256, type Hex } from "viem";
 import {
   zLimit, zMerchantName, zPayoutChange, zPayoutChangeCancel, zPqPrepare, zPrepareRegister, zRotateKey, zWebhookPut,
 } from "@chequebook/shared";
-import { AppError, db } from "@chequebook/jobs";
+import { AppError, db, sendPing } from "@chequebook/jobs";
 import { parse, ser } from "../common/http.ts";
 import { Admin, AuthGuard } from "../common/auth.ts";
 import { encryptSecret } from "@chequebook/jobs";
@@ -134,6 +134,15 @@ export class MerchantController {
     const secret = `whsec_${randomBytes(32).toString("hex")}`;
     await db().merchant.update({ where: { id: m.id }, data: { webhookUrl: url, webhookSecret: encryptSecret(secret) } });
     return { url, secret };
+  }
+
+  /** Sends a signed `ping` to the configured URL right away and returns the delivery result. */
+  @Post("me/webhook/test")
+  async webhookTest(@Admin() admin: string) {
+    const m = await myMerchant(admin);
+    const r = await sendPing(m.id);
+    if (!r) throw new AppError("CONFLICT", "no webhook URL configured", 409);
+    return r;
   }
 
   @Get("me/deliveries")
