@@ -6,7 +6,7 @@ export const ADMIN_DB = process.env.TEST_ADMIN_DATABASE_URL ?? "postgresql://cag
 // anvil's well-known dev keys (local chain only)
 export const ANVIL_KEYS = [
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
-  "0x59c4d1d8d9fb4bd4f7e0b0a6d0a5a5c1f2f6c1b9f0a4c1e7d5a2c7c0f4d4c3b2",
+  "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
 ] as const;
 
 export async function freePort(): Promise<number> {

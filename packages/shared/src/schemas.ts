@@ -22,3 +22,25 @@ export type CreateChequebook = z.infer<typeof zCreateChequebook>;
 /** ML-DSA-65 sizes as hex lengths: pk 1952 B, sig 3309 B. */
 export const zPqPublicKey = z.string().regex(/^0x[0-9a-fA-F]{3904}$/, "expected 1952-byte ML-DSA-65 public key");
 export const zPqSignature = z.string().regex(/^0x[0-9a-fA-F]{6618}$/, "expected 3309-byte ML-DSA-65 signature");
+
+// ── API request bodies (spec §7) ──
+const unix = z.number().int().positive();
+
+export const zCancelCheque = zSigVRS;
+export const zSiweVerify = z.object({ message: z.string().min(1).max(4000), signature: zHex });
+export const zMerchantName = z.object({ name: z.string().trim().min(1).max(80) });
+export const zPrepareRegister = z.object({ pqPublicKey: zPqPublicKey, payout: zAddress, name: z.string().trim().min(1).max(80) });
+export const zPqSelfTest = z.object({ pqPublicKey: zPqPublicKey, digest: zBytes32, pqSig: zPqSignature });
+export const zPqPrepare = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("SCHEDULE_PAYOUT"), params: z.object({ newPayout: zAddress }) }),
+  z.object({ action: z.literal("CANCEL_PAYOUT_CHANGE"), params: z.object({}).optional() }),
+  z.object({ action: z.literal("ROTATE_KEY"), params: z.object({ newPqPublicKey: zPqPublicKey }) }),
+]);
+export const zPayoutChange = z.object({ newPayout: zAddress, deadline: unix, pqSig: zPqSignature });
+export const zPayoutChangeCancel = z.object({ deadline: unix, pqSig: zPqSignature });
+export const zRotateKey = z.object({ newPqPublicKey: zPqPublicKey, deadline: unix, sigOld: zPqSignature, sigNew: zPqSignature });
+export const zWebhookPut = z.object({ url: z.string().url().max(500) });
+export const zFaucet = z.object({ address: zAddress });
+export const zLimit = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) });
+
+export type PqPrepare = z.infer<typeof zPqPrepare>;
