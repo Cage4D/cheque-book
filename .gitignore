@@ -13,3 +13,5 @@ scripts/out/
 contracts/broadcast/*/*/run-[0-9]*.json
 contracts/broadcast/**/*.lock
 .secrets/
+.dev/
+packages/jobs/src/generated/

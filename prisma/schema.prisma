@@ -1,0 +1,180 @@
+// Chequebook — shared by apps/api and packages/jobs (spec §6). Postgres (Neon in prod, local PG in dev).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../packages/jobs/src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Merchant {
+  id               Int          @id // on-chain merchantId
+  admin            String       @unique // lowercase address
+  name             String
+  payout           String
+  pendingPayout    String?
+  pendingAt        DateTime?
+  pqKeyHash        String
+  pqPublicKey      Bytes? // public only; needed by the relayer for PQ actions
+  registerTx       String? // "sealed with ML-DSA-65" link
+  domain           String?
+  domainVerifiedAt DateTime?
+  webhookUrl       String?
+  webhookSecret    String? // AES-GCM ciphertext (WEBHOOK_SECRET_KEY)
+  plans            Plan[]
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+}
+
+model Plan {
+  id         Int          @id // on-chain planId
+  merchantId Int
+  merchant   Merchant     @relation(fields: [merchantId], references: [id])
+  name       String
+  amount     BigInt
+  interval   Int
+  count      Int
+  cashWindow Int
+  active     Boolean
+  createTx   String?
+  books      Chequebook[]
+  createdAt  DateTime     @default(now())
+}
+
+model Chequebook {
+  id        String   @id @default(cuid())
+  planId    Int
+  plan      Plan     @relation(fields: [planId], references: [id])
+  payer     String // lowercase
+  startTime BigInt
+  cheques   Cheque[]
+  createdAt DateTime @default(now())
+
+  @@unique([planId, payer, startTime])
+  @@index([payer])
+}
+
+model Cheque {
+  id            String       @id @default(cuid())
+  bookId        String
+  book          Chequebook   @relation(fields: [bookId], references: [id])
+  i             Int
+  nonce         String       @unique
+  validAfter    BigInt
+  validBefore   BigInt
+  v             Int
+  r             String
+  s             String
+  status        ChequeStatus @default(UPCOMING)
+  attempts      Int          @default(0)
+  nextAttemptAt DateTime?
+  cashTx        String?
+  cancelTx      String?
+  cancelSig     Json? // {v,r,s} when the payer requests a cancel
+  updatedAt     DateTime     @updatedAt
+
+  @@unique([bookId, i])
+  @@index([status, nextAttemptAt])
+}
+
+enum ChequeStatus {
+  UPCOMING
+  CASHING
+  CASHED
+  BOUNCED
+  CANCEL_REQUESTED
+  CANCELLED
+  EXPIRED
+}
+
+model ChainEvent {
+  id          String   @id // `${txHash}:${logIndex}`
+  blockNumber BigInt
+  txHash      String
+  logIndex    Int
+  name        String
+  args        Json
+  merchantId  Int?
+  planId      Int?
+  createdAt   DateTime @default(now())
+
+  @@index([merchantId])
+  @@index([planId])
+}
+
+model WebhookDelivery {
+  id            String    @id @default(cuid())
+  merchantId    Int
+  eventId       String
+  url           String
+  attempt       Int
+  status        Int?
+  ok            Boolean
+  error         String?
+  nextAttemptAt DateTime?
+  deliveredAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@unique([merchantId, eventId, attempt])
+  @@index([ok, nextAttemptAt])
+}
+
+model RelayerTx {
+  hash       String   @id
+  from       String
+  nonce      Int
+  kind       String // CASH | CANCEL | ACTIVATE | PQ_SCHEDULE | PQ_CANCEL | PQ_ROTATE | FAUCET | DRILL | ...
+  ref        String
+  status     String // PENDING | MINED_OK | MINED_REVERT | REPLACED
+  gasPrice   BigInt
+  sentAt     DateTime @default(now())
+  minedBlock BigInt?
+
+  @@index([status])
+  @@index([from, nonce])
+}
+
+model Cursor {
+  key   String @id
+  block BigInt
+}
+
+model AuthNonce {
+  nonce     String   @id
+  createdAt DateTime @default(now())
+}
+
+// ── serverless additions (no in-memory state anywhere) ──
+
+model RelayerState {
+  address   String   @id // lowercase; updated only under the advisory lock (§8.2)
+  nextNonce Int
+  updatedAt DateTime @updatedAt
+}
+
+model JobRun {
+  job            String    @id // index | relay | txtrack | webhooks | expiry
+  lastStartedAt  DateTime
+  lastFinishedAt DateTime?
+  lastOk         Boolean
+  lastError      String?
+  processed      Int       @default(0)
+}
+
+model RateLimit {
+  key       String   @id // `${bucket}:${ip}:${windowStart}`
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model FaucetClaim {
+  address   String   @id // lowercase; one claim per address (§7.6)
+  txUsd     String?
+  txGas     String?
+  createdAt DateTime @default(now())
+}
