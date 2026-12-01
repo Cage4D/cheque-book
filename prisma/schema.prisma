@@ -172,6 +172,15 @@ model RateLimit {
   @@index([expiresAt])
 }
 
+/// What a not-yet-registered admin sent to prepare-register (name + public key), keyed by admin address.
+model MerchantDraft {
+  admin       String   @id // lowercase
+  name        String
+  pqPublicKey Bytes
+  payout      String
+  createdAt   DateTime @default(now())
+}
+
 model FaucetClaim {
   address   String   @id // lowercase; one claim per address (§7.6)
   txUsd     String?
