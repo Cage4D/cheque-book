@@ -4,7 +4,7 @@
 >
 > **Builder:** Cage4D (solo) · Dev env: **WSL (Ubuntu)**; keep all project files on the WSL filesystem · Target: QDay Aevum testnet (chain 44005)
 >
-> **Deploy target (rev. 2026-12-01, after BE-1):** serverless on **Vercel (free/Hobby)**. The API runs as Vercel functions, the database is **Neon Postgres**, and the "worker" is a set of **idempotent tick endpoints** that **cron-job.org** calls every minute. There is **no in-memory state**: relayer nonces are serialised with a **Postgres advisory lock**. `docker-compose` is for local dev only. This revision changes §1, §3, §6–§11 and the BE-3/BE-4/BE-5 rows of §13.
+> **Deploy target (rev. 2026-12-01, after BE-1):** serverless on **Vercel (free/Hobby)**. The API runs as Vercel functions, the database is **Neon Postgres**, and the "worker" is a set of **idempotent tick endpoints** that **cron-job.org** calls every minute. There is **no in-memory state**: relayer nonces are serialised with a **Postgres advisory lock**. Local dev is `make dev` (no Docker; rev. BE-5). This revision changes §1, §3, §6–§11 and the BE-3/BE-4/BE-5 rows of §13.
 >
 > **Build in phases (§13).** Complete one phase at a time. At the end of each phase, **stop**, post a Phase Report, and wait for the builder to reply **"proceed"**. Never start a later phase early. If anything in this spec turns out to be wrong on the real chain (ABI, encoding, token behaviour), **stop and report** rather than improvising.
 
@@ -61,7 +61,7 @@ chequebook/
 ├─ apps/api/                  NestJS REST API + tick controller; Vercel entry `api/index.ts`, `vercel.json`
 ├─ prisma/schema.prisma       shared by api + jobs
 ├─ scripts/                   ts scripts: pq-spike, pq-vectors, demo flows, verify, check-opcodes
-├─ docker-compose.yml         LOCAL DEV ONLY: postgres:16 + api + a `ticker` that curls the tick endpoints every 60 s
+├─ scripts/dev.sh             LOCAL DEV ONLY (`make dev`, no Docker): Postgres + api + a ticker that POSTs /v1/tick/all every 60 s
 ├─ Makefile                   build, test, deploy-aevum, verify, demo-*
 ├─ NOTICE · LICENSE (MIT) · README.md · docs/
 ```
@@ -485,12 +485,7 @@ JWT_SECRET=
   - Neon free compute **auto-suspends when idle**, and the first query after that pays a cold start of about 0.5–1 s. The per-minute ticks keep it mostly warm. This may eat into Neon's monthly free compute hours, so check usage after the first day and drop `txtrack` or `webhooks` to every 2 min if needed.
   - Vercel Hobby is for non-commercial use (fine for a hackathon demo). Function invocations and duration from ~6 ticks/min are well within its free quota.
 - **No always-on host is needed.** Nothing relies on in-memory state (§7.1, §8), so any number of function instances can run at once.
-- **Local dev (`docker-compose.yml`, dev only):**
-  - `postgres:16`
-  - `api` (Nest on port 4000 via `pnpm dev`, `prisma migrate deploy` on start)
-  - `ticker`: a curl loop that `POST`s `/v1/tick/all` every 60 s with `TICK_SECRET`, mimicking cron-job.org
-
-  `docker compose up` from a clean clone gives a working stack against Aevum.
+- **Local dev (`make dev`, no Docker; rev. BE-5):** `scripts/dev.sh` starts a project-local Postgres (`.dev/pg`, port 5433), applies migrations, runs the API on :4000, and runs a ticker loop that POSTs `/v1/tick/all` every 60 s with `TICK_SECRET`, doing what cron-job.org does in production. It works from a clean clone with `.env` filled in. Docker was dropped because production is serverless and nothing needs a container.
 - **Deploy order:**
   1. `make deploy-aevum` (adapter → registry with `routeDelay=120`)
   2. `scripts/sync-addresses.ts`
@@ -529,7 +524,7 @@ JWT_SECRET=
 | **BE-2 Deploy + shared** | Dec 4 | Deploy to Aevum (demo routeDelay 120 s), `lockVerifier`, `make verify`; `@chequebook/shared` with parity tests against Foundry vectors | Addresses in shared; parity tests green; register + plan tx links |
 | **BE-3 DB + API on Vercel** | Dec 5 | Prisma schema/migrations (§6 incl. `RelayerState`, `JobRun`, `RateLimit`) on **Neon**; §7 endpoints (public, auth, merchant, demo); OpenAPI; Postgres-backed rate limiter; Vercel entry (`api/index.ts`, `vercel.json`) with a cached Nest app holding no state; `sendRelayerTx` with the advisory lock (§8.2), used by the PQ submit routes; API tests (supertest against local Postgres) incl. bad-signature rejection | **Deployed to Vercel** with Neon: `https://<app>.vercel.app/v1/docs` up; a cheque book stores and validates on the deployed URL; bad sigs rejected; a PQ payout change submitted via the API is mined (tx link) |
 | **BE-4 Ticks + webhooks** | Dec 6 | `packages/jobs` (§8.1: index, relay, txtrack, webhooks, expiry) behind `/v1/tick/*` with `TICK_SECRET`, 20 s budget, leases + `SKIP LOCKED`; §9 webhooks; demo receiver; `/demo/nudge`; cron-job.org jobs live. **Concurrency tests:** (a) 2–4 copies of each tick fired in parallel → no duplicate sends, no nonce gaps or reuse; (b) a pass killed mid-way (after broadcast, before commit; and before broadcast) → the next pass self-heals with no duplicate cash; (c) 100 parallel `sendRelayerTx` on a local chain → nonces strictly consecutive | `make demo-all` steps 3–6 run hands-off **on the deployed Vercel + cron-job.org stack**; receiver shows verified webhooks for cashed / bounced / cancelled / route events; `/v1/health` shows all ticks fresh |
-| **BE-5 Drill, DNS, CSV, hardening, local compose, docs** | Dec 7 | Drill endpoint; DNS attestor (inside the verify request); CSV; SSRF guard (resolve before every POST); local-dev `docker-compose.yml` (postgres + api + ticker); `docs/PROOF.md`, `ARCHITECTURE.md` (Vercel/Neon/cron diagram, free-tier limits), `WORKFLOWS.md`, `SECURITY.md` (incl. `TICK_SECRET` and leaked-secret impact), `WEBHOOKS.md`, `DEPLOY.md` (exact Vercel / Neon / cron-job.org steps), `NOTICE` | `docker compose up` works from a clean clone (local); production URL serves the full judge path; PROOF.md has every tx; backend handed to the frontend session |
+| **BE-5 Drill, DNS, CSV, hardening, local dev, docs** | Dec 7 | Drill endpoint; DNS attestor (inside the verify request); CSV; SSRF guard (resolve before every POST); docker-free `make dev` (postgres + api + ticker); `docs/PROOF.md`, `ARCHITECTURE.md` (Vercel/Neon/cron diagram, free-tier limits), `WORKFLOWS.md`, `SECURITY.md` (incl. `TICK_SECRET` and leaked-secret impact), `WEBHOOKS.md`, `DEPLOY.md` (exact Vercel / Neon / cron-job.org steps), `NOTICE` | `make dev` works from a clean clone (local); production URL serves the full judge path; PROOF.md has every tx; backend handed to the frontend session |
 
 The frontend (separate session) runs Dec 6–8 against the BE-3 API, with polish Dec 8–9 and **submission Dec 10**.
 

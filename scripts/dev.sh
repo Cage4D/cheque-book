@@ -25,9 +25,9 @@ pnpm --silent --filter @chequebook/jobs migrate:deploy
 
 pnpm --silent --filter @chequebook/api exec tsx src/main.ts &
 API_PID=$!
-trap 'kill $API_PID 2>/dev/null; exit 0' INT TERM EXIT
+trap 'kill $API_PID 2>/dev/null; pkill -P $API_PID 2>/dev/null; exit 0' INT TERM EXIT
 for i in $(seq 1 60); do curl -sf "http://localhost:$PORT/v1/config" >/dev/null && break; sleep 1; done
-echo "API up: http://localhost:$PORT/v1/docs  (ticking every 60 s; Ctrl-C to stop)"
+echo "API up: http://localhost:$PORT/v1/docs  (ticking every ${TICK_EVERY:-60} s; Ctrl-C to stop)"
 while true; do
   curl -s -X POST -H "authorization: Bearer $TICK_SECRET" "http://localhost:$PORT/v1/tick/all" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(new Date().toISOString(),"tick",j.ok?"ok":"FAILED",(j.results||[]).map(r=>`${r.job}:${r.processed}`).join(" "))}catch{console.log("tick: bad response",s.slice(0,200))}})'
