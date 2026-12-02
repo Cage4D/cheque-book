@@ -1,8 +1,22 @@
-Chequebook — third-party notices
+Chequebook: third-party notices
 
-- eth-act/ml-dsa-fv (MIT) — ML-DSA-65 EVM verifier bytecode (MlDsaOpt/65/v3),
-  deployed on Aevum at 0x3066c6fff86d50FcEC743A6CD9f363e710919919.
+On-chain
+- eth-act/ml-dsa-fv (MIT): the ML-DSA-65 EVM verifier bytecode (MlDsaOpt/65/v3), formally verified in Lean,
+  deployed on Aevum at 0x3066c6fff86d50FcEC743A6CD9f363e710919919 and called by MLDSA65VerifierAdapter.
+  A copy of the same bytes is used as a test fixture (contracts/test/fixtures/mldsa65_v3.hex).
   https://github.com/eth-act/ml-dsa-fv
-- @noble/post-quantum (MIT) — ML-DSA-65 key generation and signing.
-  https://github.com/paulmillr/noble-post-quantum
-- viem (MIT), Foundry / forge-std (MIT/Apache-2.0).
+- tUSD8 (Circle FiatToken v2.2 style, EIP-3009) on Aevum: 0x456569838f1d43009A91ebA4263147Afd7233483.
+
+Libraries
+- @noble/post-quantum (MIT): ML-DSA-65 key generation, signing and verification. https://github.com/paulmillr/noble-post-quantum
+- @noble/hashes (MIT)
+- viem (MIT): chain client, EIP-712, SIWE (EIP-4361).
+- Foundry / forge-std (MIT OR Apache-2.0): contracts toolchain and tests.
+- NestJS (MIT), Express (MIT), cookie-parser (MIT), jose (MIT): API.
+- Prisma (Apache-2.0), @prisma/adapter-pg (Apache-2.0), node-postgres "pg" (MIT): database access.
+- Zod (MIT): validation and JSON Schema / OpenAPI generation.
+- esbuild (MIT), tsx (MIT), TypeScript (Apache-2.0), vitest (MIT), supertest (MIT): build and tests.
+- swagger-ui-dist (Apache-2.0): loaded from unpkg on /v1/docs.
+
+Services
+- Vercel (hosting), Neon (Postgres), cron-job.org (scheduled ticks), QDay Aevum testnet (chain 44005).
