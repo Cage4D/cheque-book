@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   zCancelCheque, zCreateChequebook, zFaucet, zMerchantName, zPayoutChange, zPayoutChangeCancel, zPqPrepare, zPqSelfTest,
-  zPrepareRegister, zRotateKey, zSiweVerify, zWebhookPut,
+  zDomain, zPrepareRegister, zRotateKey, zSiweVerify, zWebhookPut,
 } from "@chequebook/shared";
 
 type Route = { method: "get" | "post" | "put"; path: string; summary: string; tag: string; auth?: boolean; body?: z.ZodTypeAny; params?: string[]; query?: string[]; status?: number };
@@ -32,6 +32,10 @@ export const ROUTES: Route[] = [
   { method: "get", path: "/merchants/me/chequebooks", summary: "Books written to this merchant", tag: "merchant", auth: true, query: ["limit"] },
   { method: "put", path: "/merchants/me/webhook", summary: "Set webhook URL; returns the signing secret once (rotates on each call)", tag: "merchant", auth: true, body: zWebhookPut },
   { method: "get", path: "/merchants/me/deliveries", summary: "Webhook delivery log", tag: "merchant", auth: true, query: ["limit"] },
+  { method: "post", path: "/merchants/me/domain", summary: "Set a domain; returns the TXT record to publish (_chequebook.<domain>)", tag: "merchant", auth: true, body: zDomain },
+  { method: "post", path: "/merchants/me/domain/verify", summary: "Check DNS now; if found, the attestor posts setDomain on-chain", tag: "merchant", auth: true },
+  { method: "get", path: "/merchants/me/events.csv", summary: "Cashed / bounced / cancelled / route / key / domain events as CSV", tag: "merchant", auth: true },
+  { method: "post", path: "/demo/drill", summary: "DEMO_MODE Q-Day drill: stolen ECDSA admin key tries a forged and a replayed ML-DSA signature (mined reverts)", tag: "demo" },
   { method: "post", path: "/merchants/me/webhook/test", summary: "Send a signed ping now; returns the delivery result", tag: "merchant", auth: true },
   { method: "post", path: "/demo/faucet", summary: "DEMO_MODE: 0.6 tUSD8 + 0.01 tQDAY once per address", tag: "demo", body: zFaucet },
   { method: "post", path: "/demo/nudge", summary: "DEMO_MODE: run one relay + index pass now (global 1 per 10 s)", tag: "demo" },

@@ -73,3 +73,10 @@ export function setTestEnv(dbUrl: string, rpcUrl: string, extra: Record<string, 
     ...extra,
   });
 }
+
+/** Start the registry indexer at the fork head (tests only index what they create, not days of history). */
+export async function seedCursorAtHead() {
+  const { db, pub, REGISTRY_CURSOR } = await import("../src/index.ts");
+  const block = await pub().getBlockNumber();
+  await db().cursor.upsert({ where: { key: REGISTRY_CURSOR }, create: { key: REGISTRY_CURSOR, block }, update: { block } });
+}

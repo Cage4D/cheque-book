@@ -10,3 +10,4 @@ export * from "./webhooks.ts";
 export * from "./relay.ts";
 export * from "./txtrack.ts";
 export * from "./ticks.ts";
+export * from "./dns.ts";

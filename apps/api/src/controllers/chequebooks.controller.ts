@@ -9,6 +9,7 @@ import { AppError, db, Prisma, pub } from "@chequebook/jobs";
 import { nowSec, parse, ser } from "../common/http.ts";
 import { getPlan } from "../services/lookup.ts";
 import { chequeView, merchantPublic, planView } from "../services/views.ts";
+import { lastBounces } from "../services/bounces.ts";
 
 const HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 const MAX_FUTURE = 30n * 86400n;
@@ -28,10 +29,11 @@ async function verifySig(payer: Address, typed: any, sig: { v: number; r: Hex; s
 async function bookView(id: string) {
   const b = await db().chequebook.findUnique({ where: { id }, include: { cheques: { orderBy: { i: "asc" } }, plan: { include: { merchant: true } } } });
   if (!b) throw new AppError("NOT_FOUND", "chequebook not found", 404);
+  const bounces = await lastBounces(b.cheques.map(c => c.nonce));
   return ser({
     id: b.id, planId: b.planId, payer: b.payer, startTime: b.startTime, createdAt: b.createdAt,
     plan: planView(b.plan), merchant: merchantPublic(b.plan.merchant),
-    cheques: b.cheques.map(c => chequeView(c, b.plan.amount)),
+    cheques: b.cheques.map(c => chequeView(c, b.plan.amount, bounces.get(c.nonce))),
   });
 }
 

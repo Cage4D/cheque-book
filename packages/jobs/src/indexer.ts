@@ -4,6 +4,7 @@ import { db, Prisma } from "./db.ts";
 import { pub, explorerTx } from "./chain.ts";
 import { env } from "./env.ts";
 import { enqueueWebhook, type WebhookType } from "./webhooks.ts";
+import { domainHash } from "./dns.ts";
 
 export const REGISTRY_CURSOR = "registry";
 const AUTH_CANCELED = parseAbiItem("event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce)");
@@ -132,8 +133,14 @@ async function applyEvent(tx: Prisma.TransactionClient, d: Decoded, pks: Map<str
     return;
   }
 
-  const merchantId = args.id !== undefined ? Number(args.id) : args.merchantId !== undefined ? Number(args.merchantId) : null;
-  const planId = args.planId !== undefined ? Number(args.planId) : null;
+  let merchantId = args.id !== undefined ? Number(args.id) : args.merchantId !== undefined ? Number(args.merchantId) : null;
+  let planId = args.planId !== undefined ? Number(args.planId) : null;
+  if (args.nonce !== undefined && (merchantId === null || planId === null)) {
+    // cheque events: tag the ChainEvent with plan + merchant (ChequeCancelled carries neither)
+    const c = await chequeCtx(tx, args.nonce);
+    if (c) { planId ??= c.book.planId; merchantId ??= c.book.plan.merchantId; }
+    else if (planId !== null) merchantId = (await tx.plan.findUnique({ where: { id: planId } }))?.merchantId ?? null;
+  }
   const created = await tx.chainEvent.createMany({
     data: [{ id, blockNumber: log.blockNumber!, txHash: log.transactionHash!, logIndex: log.logIndex!, name, args: json(args), merchantId, planId }],
     skipDuplicates: true,
@@ -176,9 +183,13 @@ async function applyEvent(tx: Prisma.TransactionClient, d: Decoded, pks: Map<str
       await hook(merchantId, "pq.key_rotated", routeData({ oldHash: args.oldHash, newHash: args.newHash }));
       break;
     }
-    case "DomainSet":
-      await tx.merchant.update({ where: { id: merchantId! }, data: { domainVerifiedAt: args.domainHash === ZERO32 ? null : at } });
+    case "DomainSet": {
+      // the badge counts only if the attested hash is the merchant's CURRENT domain
+      const m = await tx.merchant.findUnique({ where: { id: merchantId! } });
+      const matches = !!m?.domain && args.domainHash !== ZERO32 && domainHash(m.domain) === args.domainHash;
+      await tx.merchant.update({ where: { id: merchantId! }, data: { domainVerifiedAt: matches ? at : null } });
       break;
+    }
     case "PlanCreated":
       await tx.plan.upsert({
         where: { id: planId! },

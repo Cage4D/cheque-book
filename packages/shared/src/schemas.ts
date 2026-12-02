@@ -41,6 +41,7 @@ export const zPayoutChangeCancel = z.object({ deadline: unix, pqSig: zPqSignatur
 export const zRotateKey = z.object({ newPqPublicKey: zPqPublicKey, deadline: unix, sigOld: zPqSignature, sigNew: zPqSignature });
 export const zWebhookPut = z.object({ url: z.string().url().max(500) });
 export const zFaucet = z.object({ address: zAddress });
+export const zDomain = z.object({ domain: z.string().trim().min(3).max(253) });
 export const zLimit = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) });
 
 export type PqPrepare = z.infer<typeof zPqPrepare>;

@@ -12,7 +12,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
 import { aevum, cancelAuthTypedData, chequeBook, chequeRegistryAbi, mldsa65Keygen, mldsa65Sign, pqDigest, pqParamsHash, REGISTRY, TUSD8 } from "@chequebook/shared";
 import { closeDb, db, pub, relayerTestHooks, resetEnvForTests } from "@chequebook/jobs";
-import { ANVIL_KEYS, createTestDb, dropTestDb, rpc, setTestEnv, startAnvil } from "../../../packages/jobs/test/helpers.ts";
+import { ANVIL_KEYS, createTestDb, dropTestDb, rpc, seedCursorAtHead, setTestEnv, startAnvil } from "../../../packages/jobs/test/helpers.ts";
 import { createApp } from "../src/app.ts";
 
 const K = {
@@ -107,6 +107,7 @@ beforeAll(async () => {
     TICK_BUDGET_MS: "30000", ALLOW_LOCALHOST_WEBHOOKS: "true", RELAYER_PRIVATE_KEY: ANVIL_KEYS[0],
   });
   resetEnvForTests();
+  await seedCursorAtHead();
   vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
   await advance(0);
 
@@ -260,7 +261,7 @@ describe("concurrency (BE-4 exit)", () => {
   }, 180_000);
 
   it("(b) pass killed AFTER broadcast, before commit → no duplicate cash; nonce self-heals", async () => {
-    await setTusd8(payer.address, 2_000_000n);
+    await setTusd8(payer.address, 100_000_000n); // other tests' books share this payer and keep coming due
     const start = (await chainNow()) + 5n;
     const book = await writeBook(start);
     await advance(10);
@@ -285,7 +286,7 @@ describe("concurrency (BE-4 exit)", () => {
   }, 180_000);
 
   it("(b) pass killed BEFORE broadcast → nothing sent; retried once after the lease", async () => {
-    await setTusd8(payer.address, 2_000_000n);
+    await setTusd8(payer.address, 100_000_000n); // other tests' books share this payer and keep coming due
     const start = (await chainNow()) + 5n;
     const book = await writeBook(start);
     await advance(10);

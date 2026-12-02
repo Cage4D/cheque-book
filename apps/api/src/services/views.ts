@@ -35,7 +35,7 @@ export const planView = (p: P) => ({
   createTx: p.createTx,
 });
 
-export const chequeView = (c: C, amount: bigint) => ({
+export const chequeView = (c: C, amount: bigint, bounce?: { tx: string; url: string; count: number }) => ({
   i: c.i,
   nonce: c.nonce,
   status: c.status,
@@ -51,4 +51,6 @@ export const chequeView = (c: C, amount: bigint) => ({
   cashTxUrl: c.cashTx ? explorerTx(c.cashTx) : null,
   cancelTx: c.cancelTx,
   cancelTxUrl: c.cancelTx ? explorerTx(c.cancelTx) : null,
+  lastBounceTx: bounce?.tx ?? null,
+  lastBounceTxUrl: bounce?.url ?? null,
 });

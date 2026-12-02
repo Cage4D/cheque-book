@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Post, Put, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Header, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
-import { getAddress, keccak256, type Hex } from "viem";
+import { encodeFunctionData, getAddress, keccak256, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import {
-  zLimit, zMerchantName, zPayoutChange, zPayoutChangeCancel, zPqPrepare, zPrepareRegister, zRotateKey, zWebhookPut,
+  chequeRegistryAbi, REGISTRY, zDomain, zLimit, zMerchantName, zPayoutChange, zPayoutChangeCancel, zPqPrepare, zPrepareRegister, zRotateKey, zWebhookPut,
 } from "@chequebook/shared";
-import { AppError, db, sendPing } from "@chequebook/jobs";
+import { AppError, db, domainHash, env, explorerTx, hasVerificationRecord, normalizeDomain, pub, sendPing, sendRelayerTx, txtName, txtValue } from "@chequebook/jobs";
+import { amountDisplay } from "../common/http.ts";
 import { parse, ser } from "../common/http.ts";
 import { Admin, AuthGuard } from "../common/auth.ts";
 import { encryptSecret } from "@chequebook/jobs";
@@ -143,6 +145,57 @@ export class MerchantController {
     const r = await sendPing(m.id);
     if (!r) throw new AppError("CONFLICT", "no webhook URL configured", 409);
     return r;
+  }
+
+  /** Step 1 of the DNS badge: store the domain, return the TXT record to publish. */
+  @Post("me/domain")
+  async domain(@Admin() admin: string, @Body() body: unknown) {
+    const domain = normalizeDomain(parse(zDomain, body).domain);
+    const m = await myMerchant(admin);
+    if (m.domain !== domain) await db().merchant.update({ where: { id: m.id }, data: { domain, domainVerifiedAt: null } });
+    return { domain, txtName: txtName(domain), txtValue: txtValue(m.admin), domainHash: domainHash(domain) };
+  }
+
+  /** Step 2: check DNS now; if the record is there, the attestor posts setDomain(id, keccak256(domain)). */
+  @Post("me/domain/verify")
+  async domainVerify(@Admin() admin: string) {
+    const m = await myMerchant(admin);
+    if (!m.domain) throw new AppError("NO_DOMAIN", "set a domain first (POST /merchants/me/domain)", 409);
+    const { ok, found } = await hasVerificationRecord(m.domain, m.admin);
+    if (!ok) throw new AppError("DNS_RECORD_NOT_FOUND", `no TXT "${txtValue(m.admin)}" at ${txtName(m.domain)} (found: ${found.length ? found.join(" | ") : "none"}); DNS changes can take a few minutes`, 400);
+    const key = env().ATTESTOR_PRIVATE_KEY;
+    if (!key) throw new AppError("RELAYER_UNAVAILABLE", "attestor not configured", 503);
+    const account = privateKeyToAccount(key as Hex);
+    const hash = domainHash(m.domain);
+    const data = encodeFunctionData({ abi: chequeRegistryAbi, functionName: "setDomain", args: [BigInt(m.id), hash] });
+    const gas = await pub().estimateGas({ account, to: REGISTRY, data });
+    const tx = await sendRelayerTx({ account, kind: "ATTEST", ref: `merchant:${m.id}`, to: REGISTRY, data, gas: (gas * 12n) / 10n, dedupe: true });
+    return { domain: m.domain, domainHash: hash, relayerTx: { hash: tx.hash, explorerUrl: explorerTx(tx.hash) } };
+  }
+
+  /** Cashed / bounced / cancelled / route / key / domain events for this merchant, as CSV. */
+  @Get("me/events.csv")
+  @Header("content-type", "text/csv; charset=utf-8")
+  @Header("content-disposition", 'attachment; filename="chequebook-events.csv"')
+  async csv(@Admin() admin: string) {
+    const m = await myMerchant(admin);
+    const planIds = (await db().plan.findMany({ where: { merchantId: m.id }, select: { id: true } })).map(p => p.id);
+    const evts = await db().chainEvent.findMany({
+      where: {
+        name: { in: ["ChequeCashed", "ChequeBounced", "ChequeCancelled", "AuthorizationCanceled", "RouteChangeScheduled", "RouteChangeCancelled", "RouteChanged", "PQKeyRotated", "DomainSet"] },
+        OR: [{ merchantId: m.id }, { planId: { in: planIds } }],
+      },
+      orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }],
+    });
+    const esc = (v: unknown) => { const s = v === null || v === undefined ? "" : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const rows = [["block_number", "tx_hash", "log_index", "event", "plan_id", "payer", "cheque_index", "amount", "amount_display", "payout", "detail", "indexed_at", "explorer_url"]];
+    for (const e of evts) {
+      const a = e.args as Record<string, any>;
+      const amount = a.amount !== undefined ? BigInt(a.amount) : null;
+      const detail = e.name === "ChequeBounced" ? `bounce #${a.bounceCount}` : e.name.startsWith("Route") ? (a.newPayout ? `new payout ${a.newPayout}` : "") : e.name === "PQKeyRotated" ? `new key ${a.newHash}` : e.name === "DomainSet" ? `domain hash ${a.domainHash}` : "";
+      rows.push([String(e.blockNumber), e.txHash, String(e.logIndex), e.name, e.planId ?? "", (a.from ?? a.authorizer ?? "").toLowerCase(), a.i ?? "", amount?.toString() ?? "", amount !== null ? amountDisplay(amount) : "", (a.payout ?? "").toLowerCase(), detail, e.createdAt.toISOString(), explorerTx(e.txHash)].map(esc));
+    }
+    return rows.map(r => r.join(",")).join("\r\n") + "\r\n";
   }
 
   @Get("me/deliveries")

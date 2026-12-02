@@ -13,7 +13,7 @@ import {
   aevum, chequeBook, chequeRegistryAbi, cancelAuthTypedData, mldsa65Keygen, mldsa65Sign, pqDigest, pqParamsHash, REGISTRY, TUSD8,
 } from "@chequebook/shared";
 import { closeDb, db, pub, resetEnvForTests } from "@chequebook/jobs";
-import { ANVIL_KEYS, createTestDb, dropTestDb, rpc, setTestEnv, startAnvil } from "../../../packages/jobs/test/helpers.ts";
+import { ANVIL_KEYS, createTestDb, dropTestDb, rpc, seedCursorAtHead, setTestEnv, startAnvil } from "../../../packages/jobs/test/helpers.ts";
 import { createApp } from "../src/app.ts";
 
 const KEYS = {
@@ -56,6 +56,7 @@ beforeAll(async () => {
     DEMO_FUNDER_PRIVATE_KEY: KEYS.funder, TICK_BUDGET_MS: "60000",
   });
   resetEnvForTests();
+  await seedCursorAtHead();
   app = await createApp();
   server = app.getHttpServer();
 
