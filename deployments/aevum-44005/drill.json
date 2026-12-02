@@ -1,0 +1,40 @@
+{
+  "at": "2026-12-02T11:31:14.587Z",
+  "specimen": {
+    "schedule": {
+      "hash": "0xceeaf96ce660d6b1660a4dca9b097a136d407fc21d8971416bd609b0b053a399",
+      "explorerUrl": "https://explorer-test.qday.info/tx/0xceeaf96ce660d6b1660a4dca9b097a136d407fc21d8971416bd609b0b053a399"
+    },
+    "cancel": {
+      "hash": "0xafe11ab091d16b2d45a4409f333958c94a1c180ce45b675a8ab3c23bb2c2c9be",
+      "explorerUrl": "https://explorer-test.qday.info/tx/0xafe11ab091d16b2d45a4409f333958c94a1c180ce45b675a8ab3c23bb2c2c9be"
+    },
+    "deadline": "1796293711"
+  },
+  "merchantId": 1,
+  "attacker": "0x0601194084dbec23722f81a6e0b51d99b7226da3",
+  "results": [
+    {
+      "attack": "forged-pq-signature",
+      "sender": "0x9b72836534b6852b24680a756418ac6557dddea7",
+      "txHash": "0x43e2aacd3d10b644ffbd802e02371339f39ce8f9bb5855084386d6e7fb653e4b",
+      "explorerUrl": "https://explorer-test.qday.info/tx/0x43e2aacd3d10b644ffbd802e02371339f39ce8f9bb5855084386d6e7fb653e4b",
+      "status": "reverted",
+      "revertError": "BadPQSignature",
+      "gasUsed": "3876763"
+    },
+    {
+      "attack": "replayed-pq-signature",
+      "sender": "0x9b72836534b6852b24680a756418ac6557dddea7",
+      "txHash": "0xe2fe616a15df8bfaac76c4a69cc76462a708d1dcfa2037e3b1b8484086374f56",
+      "explorerUrl": "https://explorer-test.qday.info/tx/0xe2fe616a15df8bfaac76c4a69cc76462a708d1dcfa2037e3b1b8484086374f56",
+      "status": "reverted",
+      "revertError": "BadPQSignature",
+      "gasUsed": "3877379",
+      "replayOf": "0xceeaf96ce660d6b1660a4dca9b097a136d407fc21d8971416bd609b0b053a399",
+      "replayOfUrl": "https://explorer-test.qday.info/tx/0xceeaf96ce660d6b1660a4dca9b097a136d407fc21d8971416bd609b0b053a399",
+      "signedDeadline": "2026-12-03T10:28:31.000Z"
+    }
+  ],
+  "payoutUnchanged": true
+}

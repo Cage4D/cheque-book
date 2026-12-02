@@ -13,7 +13,10 @@
     "seed-demo": "tsx --env-file=../.env seed-demo.ts",
     "api-smoke": "tsx --env-file=../.env api-smoke.ts",
     "cron-jobs": "tsx --env-file=../.env cron-jobs.ts",
-    "demo-flow": "tsx --env-file=../.env demo-flow.ts"
+    "demo-flow": "tsx --env-file=../.env demo-flow.ts",
+    "drill": "tsx --env-file=../.env drill.ts",
+    "proof": "tsx --env-file=../.env proof.ts",
+    "verify-domain": "tsx --env-file=../.env verify-domain.ts"
   },
   "dependencies": {
     "@chequebook/shared": "workspace:*",

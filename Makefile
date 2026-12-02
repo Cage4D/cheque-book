@@ -1,5 +1,5 @@
 # Chequebook. Run inside WSL with Node 22 (nvm use) and Foundry.
-.PHONY: dev install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo parity db-start db-migrate api-dev test-backend api-smoke demo-all
+.PHONY: verify-domain drill proof dev install build test test-fork coverage gas check-opcodes vectors spikes verify deploy-aevum sync-addresses seed-demo parity db-start db-migrate api-dev test-backend api-smoke demo-all
 
 install:
 	pnpm install
@@ -84,3 +84,15 @@ cron-%:
 # §12 steps 3–6 + route events on the deployed stack, hands-off (cron ticks do the work)
 demo-all:
 	pnpm --silent --filter @chequebook/scripts demo-flow $(API_BASE)
+
+# Q-Day drill on the live API (refreshes the replay specimen first)
+drill:
+	pnpm --silent --filter @chequebook/scripts drill $(API_BASE)
+
+# Regenerate docs/PROOF.md from deployments/aevum-44005/*.json (+ receipts for gas)
+proof:
+	pnpm --silent --filter @chequebook/scripts proof
+
+# DNS badge for Northwind: make verify-domain DOMAIN=northwind.example.com (publish the TXT record first)
+verify-domain:
+	pnpm --silent --filter @chequebook/scripts verify-domain $(DOMAIN) $(API_BASE)
