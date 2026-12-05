@@ -3,7 +3,7 @@
  * fork of Aevum (real ChequeRegistry + real tUSD8 + real ML-DSA-65 verifier, shanghai).
  * Run: pnpm --filter @chequebook/api test   (needs local Postgres on :5433, anvil, network for the fork)
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { ChildProcess } from "node:child_process";
 import { createWalletClient, encodeFunctionData, http, keccak256, parseSignature, toHex, hexToBytes, type Hex } from "viem";
@@ -285,6 +285,19 @@ describe("demo faucet + rate limit", () => {
     await rpc(anvil.url, "evm_mine", []);
     await pub().waitForTransactionReceipt({ hash: r.tqday.tx });
     await request(server).post("/v1/demo/faucet").send({ address: who }).expect(409).expect(x => expect(x.body.error.code).toBe("FAUCET_USED"));
+  });
+
+  it("sliding window: a burst just before a window boundary still counts just after it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    try {
+      const w = 60_000, real = Date.now();
+      vi.setSystemTime(real - (real % w) + w - 1_000); // 1 s before the next 60 s window
+      for (let k = 0; k < 20; k++) await request(server).post("/v1/auth/nonce").set("x-forwarded-for", "203.0.113.50").expect(201);
+      vi.setSystemTime(real - (real % w) + w + 1_000); // 1 s into the next window: a fixed window would reset here
+      await request(server).post("/v1/auth/nonce").set("x-forwarded-for", "203.0.113.50").expect(429);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("limits per bucket and IP from Postgres", async () => {

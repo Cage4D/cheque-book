@@ -20,7 +20,9 @@ export async function startAnvil(opts: { fork?: boolean } = {}): Promise<{ url: 
   if (opts.fork) args.push("--fork-url", process.env.FORK_RPC ?? "https://rpc-test.qday.info");
   const proc = spawn("anvil", args, { stdio: "ignore" });
   const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 120; i++) {
+  // forking pulls state over the network; CI runners can need well over 30 s (ANVIL_START_TIMEOUT_MS overrides)
+  const deadline = Date.now() + Number(process.env.ANVIL_START_TIMEOUT_MS ?? 90_000);
+  while (Date.now() < deadline) {
     try {
       const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }) });
       if (r.ok) return { url, proc };
@@ -28,7 +30,7 @@ export async function startAnvil(opts: { fork?: boolean } = {}): Promise<{ url: 
     await new Promise(r => setTimeout(r, 250));
   }
   proc.kill();
-  throw new Error("anvil did not start");
+  throw new Error(`anvil did not start within ${process.env.ANVIL_START_TIMEOUT_MS ?? 90_000} ms`);
 }
 
 export async function rpc(url: string, method: string, params: unknown[]) {
